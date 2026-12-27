@@ -1,0 +1,13 @@
+/target/
+/dist/
+*.zip
+*.apk
+.env
+.env.*
+*.pem
+*.key
+*.jks
+*.keystore
+.idea/
+.vscode/
+.DS_Store
