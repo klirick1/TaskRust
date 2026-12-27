@@ -9,11 +9,23 @@ import java.io.ByteArrayOutputStream;
 
 public final class AppLabels {
     public static void main(String[] args) throws Exception {
+        try {
+            collect();
+        } catch (Throwable e) {
+            e.printStackTrace(System.err);
+        }
+        System.exit(0);
+    }
+    private static void collect() throws Exception {
+        android.os.Looper.prepareMainLooper();
         Class<?> thread = Class.forName("android.app.ActivityThread");
-        Object current = thread.getMethod("systemMain").invoke(null);
+        // systemMain() attaches a second system process to ActivityManager.
+        // Only create the context needed to access PackageManager.
+        Object current = thread.getDeclaredConstructor().newInstance();
         Context context = (Context) thread.getMethod("getSystemContext").invoke(current);
         PackageManager pm = context.getPackageManager();
         for (ApplicationInfo app : pm.getInstalledApplications(0)) {
+            if ((app.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
             try {
                 String label = pm.getApplicationLabel(app).toString();
                 String icon = "";
