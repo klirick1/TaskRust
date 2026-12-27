@@ -16,6 +16,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/bin" "$stage/META-INF/com/google/android"
 install -m 755 "${CARGO_TARGET_DIR:-$root/target}/aarch64-linux-android/release/taskrust" "$stage/bin/taskrust"
+install -m 644 assets/app-labels.jar "$stage/bin/app-labels.jar"
 install -m 644 magisk/module.prop "$stage/module.prop"
 install -m 755 magisk/service.sh magisk/customize.sh magisk/apply-live.sh magisk/web-update.sh "$stage/"
 install -m 755 magisk/update-binary "$stage/META-INF/com/google/android/update-binary"

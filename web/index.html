@@ -26,17 +26,24 @@ const byId=id=>document.getElementById(id);
 function render(){
  const sort=byId('sort').value, q=byId('search').value.toLowerCase();
  const list=byId('list'); list.replaceChildren();
- rows.filter(r=>r.name.toLowerCase().includes(q)).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):b[sort]-a[sort]).forEach(r=>{
+ rows.filter(r=>(r.name+' '+r.label).toLowerCase().includes(q)).sort((a,b)=>sort==='name'?a.label.localeCompare(b.label):b[sort]-a[sort]).forEach(r=>{
   const card=document.createElement('article'), name=document.createElement('div'), detail=document.createElement('small');
   card.className='rounded-xl bg-panel p-3 break-words';detail.className='text-slate-400';
-  name.className='font-semibold';name.textContent=r.name;detail.textContent='PID '+r.pid+' · '+(r.rss/1048576).toFixed(1)+' MiB RSS · '+r.cpu.toFixed(1)+'% CPU';
-  card.append(name,detail);
-  if(/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(r.name)){
+  name.className='font-semibold';name.textContent=r.label;detail.textContent=r.name+' · PID '+r.pid+' · '+(r.rss/1048576).toFixed(1)+' MiB RSS · '+r.cpu.toFixed(1)+'% CPU'+(r.user_app?' · Cache '+(r.cache===null?'unavailable':(r.cache/1048576).toFixed(1)+' MiB'):'');
+  const heading=document.createElement('div');heading.className='flex items-center gap-3';
+  if(r.icon){
+   const icon=document.createElement('img');icon.src='data:image/png;base64,'+r.icon;
+   icon.alt='';icon.className='h-10 w-10 shrink-0 rounded-lg';icon.onerror=()=>icon.remove();
+   heading.append(icon);
+  }
+  const info=document.createElement('div');info.className='min-w-0';info.append(name,detail);
+  heading.append(info);card.append(heading);
+  if(r.user_app){
    const actions=document.createElement('div');actions.className='mt-2 flex flex-wrap gap-2';
    for(const [label,action] of [['Force Stop','stop'],['Clear Cache','cache']]){
     const b=document.createElement('button');b.className='rounded-lg border border-line bg-slate-700 px-3 py-2 hover:bg-slate-600 disabled:opacity-45';b.textContent=label;b.disabled=action==='cache'&&!cache;
-    b.onclick=async()=>{if(!confirm(label+' '+r.name+'?'))return;
-     try{let res=await fetch('/api/action?action='+action+'&package='+encodeURIComponent(r.name),{method:'POST',headers:{'X-TaskRust':'1'}});byId('message').textContent=await res.text();}
+    b.onclick=async()=>{const pkg=r.name.split(':')[0];if(!confirm(label+' '+r.label+'?'))return;
+     try{let res=await fetch('/api/action?action='+action+'&package='+encodeURIComponent(pkg),{method:'POST',headers:{'X-TaskRust':'1'}});byId('message').textContent=await res.text();}
      catch(e){byId('message').textContent=String(e)}
     }; actions.append(b);
    } card.append(actions);

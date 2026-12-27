@@ -4,6 +4,34 @@ use std::{collections::HashMap, fs, process::Command, time::Instant};
 pub struct Monitor {
     previous: HashMap<u32, (u64, u64)>,
     sampled: Option<Instant>,
+    apps: std::collections::HashSet<String>,
+    app_sampled: Option<Instant>,
+    cache_sizes: HashMap<String, Option<u64>>,
+    cache_sampled: Option<Instant>,
+    labels: HashMap<String, String>,
+    icons: HashMap<String, String>,
+    labels_sampled: Option<Instant>,
+}
+
+fn user_apps() -> std::collections::HashSet<String> {
+    Command::new("cmd").args(["package", "list", "packages", "-3", "--user", "0"]).output().ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines()
+            .filter_map(|l| l.strip_prefix("package:"))
+            .filter(|p| package_valid(p)).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+fn cache_bytes(path: &std::path::Path) -> Option<u64> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() { return Some(0); }
+    if meta.is_file() { return Some(meta.len()); }
+    if !meta.is_dir() { return Some(0); }
+    let mut total = 0u64;
+    for entry in fs::read_dir(path).ok()? {
+        total = total.saturating_add(cache_bytes(&entry.ok()?.path())?);
+    }
+    Some(total)
 }
 
 pub fn package_valid(s: &str) -> bool {
@@ -22,6 +50,36 @@ fn stat(text: &str) -> Option<(u64, u64)> {
 impl Monitor {
     pub fn snapshot(&mut self) -> String {
         let now = Instant::now();
+        if self.app_sampled.map_or(true, |t| t.elapsed().as_secs() >= 30) {
+            self.apps = user_apps();
+            self.app_sampled = Some(now);
+        }
+        if self.cache_sampled.map_or(true, |t| t.elapsed().as_secs() >= 60) {
+            self.cache_sizes.clear();
+            self.cache_sampled = Some(now);
+        }
+        if self.labels_sampled.map_or(true, |t| t.elapsed().as_secs() >= 300) {
+            if let Ok(output) = Command::new("sh").args(["-c",
+                "CLASSPATH=/data/adb/modules/taskrust/bin/app-labels.jar app_process /system/bin AppLabels"]).output() {
+                if output.status.success() {
+                    self.labels.clear();
+                    self.icons.clear();
+                    for line in String::from_utf8_lossy(&output.stdout).lines() {
+                        let mut fields = line.splitn(3, '\t');
+                        let pkg = fields.next().unwrap_or_default();
+                        let label = fields.next().unwrap_or_default();
+                        let icon = fields.next().unwrap_or_default();
+                        if !package_valid(pkg) || label.is_empty() { continue; }
+                        self.labels.insert(pkg.to_owned(), label.to_owned());
+                        if !icon.is_empty() && icon.len() <= 65536 &&
+                            icon.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) {
+                            self.icons.insert(pkg.to_owned(), icon.to_owned());
+                        }
+                    }
+                }
+            }
+            self.labels_sampled = Some(now);
+        }
         let elapsed = self.sampled.map(|t| now.duration_since(t).as_secs_f64()).unwrap_or(0.0);
         // Android arm64 uses 100 clock ticks per second and 4 KiB or 16 KiB pages.
         let page_size = std::process::Command::new("getconf").arg("PAGESIZE").output().ok()
@@ -49,7 +107,16 @@ impl Monitor {
         self.sampled = Some(now);
         rows.sort_by(|a,b| b.1.cmp(&a.1));
         let items = rows.iter().map(|(name, rss, cpu, pid)| {
-            format!("{{\"name\":{},\"rss\":{rss},\"cpu\":{cpu:.1},\"pid\":{pid}}}", crate::web::quote(name))
+            let package = name.split(':').next().unwrap_or_default();
+            let user_app = self.apps.contains(package);
+            let label = self.labels.get(package).map(String::as_str).unwrap_or(name);
+            let icon = self.icons.get(package).map_or_else(|| "null".into(), |v| crate::web::quote(v));
+            let cache = if user_app {
+                *self.cache_sizes.entry(package.to_owned()).or_insert_with(||
+                    cache_bytes(&std::path::Path::new("/data/user/0").join(package).join("cache")))
+            } else { None };
+            let cache = cache.map_or_else(|| "null".into(), |v| v.to_string());
+            format!("{{\"name\":{},\"label\":{},\"icon\":{icon},\"rss\":{rss},\"cpu\":{cpu:.1},\"pid\":{pid},\"user_app\":{user_app},\"cache\":{cache}}}", crate::web::quote(name), crate::web::quote(label))
         }).collect::<Vec<_>>().join(",");
         format!("[{items}]")
     }
