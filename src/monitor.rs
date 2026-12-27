@@ -11,6 +11,35 @@ pub struct Monitor {
     labels: HashMap<String, String>,
     icons: HashMap<String, String>,
     labels_sampled: Option<Instant>,
+    system_cpu: Option<(u64, u64)>,
+}
+
+impl Monitor {
+    pub fn system_usage(&mut self) -> String {
+        let mem = fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
+            let value = |key: &str| s.lines().find_map(|line|
+                line.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok());
+            Some((value("MemTotal:")?, value("MemAvailable:")?))
+        });
+        let cpu = fs::read_to_string("/proc/stat").ok().and_then(|s| {
+            let fields: Vec<u64> = s.lines().next()?.strip_prefix("cpu ")?
+                .split_whitespace().take(8).map(str::parse).collect::<Result<_, _>>().ok()?;
+            if fields.len() < 4 { return None; }
+            Some((fields.iter().sum::<u64>(), fields[3] + fields.get(4).copied().unwrap_or(0)))
+        });
+        let percent = match (self.system_cpu, cpu) {
+            (Some((old_total, old_idle)), Some((total, idle))) if total > old_total && idle >= old_idle =>
+                Some(100.0 * (total - old_total).saturating_sub(idle - old_idle) as f64 / (total - old_total) as f64),
+            _ => None,
+        };
+        self.system_cpu = cpu;
+        let (total, available) = mem.unwrap_or((0, 0));
+        let cpu_json = percent.map_or_else(|| "null".into(), |p| format!("{p:.1}"));
+        let ram_json = if total == 0 { "null".into() } else {
+            format!("{{\"used_kib\":{},\"total_kib\":{total}}}", total.saturating_sub(available))
+        };
+        format!("{{\"ram\":{ram_json},\"cpu\":{cpu_json}}}")
+    }
 }
 
 fn user_apps() -> std::collections::HashSet<String> {

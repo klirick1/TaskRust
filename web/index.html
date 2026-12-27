@@ -3,7 +3,13 @@
 <title>TaskRust</title>
 <link rel="stylesheet" href="/dashboard.css">
 <body class="mx-auto max-w-5xl bg-canvas p-4 font-sans text-slate-200">
-<h1 class="text-2xl font-bold">TaskRust</h1><small class="text-slate-400">Process monitor · local device</small>
+<header class="flex flex-wrap items-center justify-between gap-3">
+ <div><h1 class="text-2xl font-bold">TaskRust</h1><small class="text-slate-400">Process monitor · local device</small></div>
+ <div class="flex flex-wrap gap-2 text-sm">
+  <span class="rounded-lg bg-panel px-3 py-2" id="ram-total">RAM —</span>
+  <span class="rounded-lg bg-panel px-3 py-2" id="cpu-total">CPU —</span>
+ </div>
+</header>
 <p class="my-3"><label>Sort <select class="rounded-lg border border-line bg-panel p-2" id="sort"><option value="rss">RAM</option><option value="cpu">CPU</option><option value="name">Name</option></select></label></p>
 <input class="w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
 <p class="my-2 text-blue-300" id="message" role="status"></p><main class="space-y-2" id="list"></main>
@@ -29,15 +35,24 @@ function render(){
  rows.filter(r=>(r.name+' '+r.label).toLowerCase().includes(q)).sort((a,b)=>sort==='name'?a.label.localeCompare(b.label):b[sort]-a[sort]).forEach(r=>{
   const card=document.createElement('article'), name=document.createElement('div'), detail=document.createElement('small');
   card.className='rounded-xl bg-panel p-3 break-words';detail.className='text-slate-400';
-  name.className='font-semibold';name.textContent=r.label;detail.textContent=r.name+' · PID '+r.pid+' · '+(r.rss/1048576).toFixed(1)+' MiB RSS · '+r.cpu.toFixed(1)+'% CPU'+(r.user_app?' · Cache '+(r.cache===null?'unavailable':(r.cache/1048576).toFixed(1)+' MiB'):'');
+  name.className='font-semibold leading-tight';name.textContent=r.label;
+  detail.className='block truncate text-xs text-slate-400';detail.textContent=r.name+' · PID '+r.pid;detail.title=detail.textContent;
   const heading=document.createElement('div');heading.className='flex items-center gap-3';
   if(r.icon){
    const icon=document.createElement('img');icon.src='data:image/png;base64,'+r.icon;
    icon.alt='';icon.className='h-10 w-10 shrink-0 rounded-lg';icon.onerror=()=>icon.remove();
    heading.append(icon);
   }
-  const info=document.createElement('div');info.className='min-w-0';info.append(name,detail);
+  const info=document.createElement('div');info.className='min-w-0 flex-1';info.append(name,detail);
   heading.append(info);card.append(heading);
+  const metrics=document.createElement('div');metrics.className='mt-3 flex flex-wrap gap-2 text-sm';
+  const values=[['RAM',(r.rss/1048576).toFixed(1)+' MiB'],['CPU',r.cpu.toFixed(1)+'%']];
+  if(r.user_app)values.push(['Cache',r.cache===null?'Unavailable':(r.cache/1048576).toFixed(1)+' MiB']);
+  for(const [label,value] of values){
+   const metric=document.createElement('span');metric.className='rounded-lg bg-slate-800 px-2 py-1 text-slate-300';
+   metric.textContent=label+' '+value;metrics.append(metric);
+  }
+  card.append(metrics);
   if(r.user_app){
    const actions=document.createElement('div');actions.className='mt-2 flex flex-wrap gap-2';
    for(const [label,action] of [['Force Stop','stop'],['Clear Cache','cache']]){
@@ -51,7 +66,13 @@ function render(){
   list.append(card);
  });
 }
-async function refresh(){if(busy)return;busy=true;try{const res=await fetch('/api/processes');if(!res.ok)throw Error(res.status);rows=await res.json();render()}catch(e){byId('message').textContent='Monitor unavailable: '+e}finally{busy=false}}
+async function refresh(){if(busy)return;busy=true;try{
+ const res=await fetch('/api/processes');if(!res.ok)throw Error(res.status);rows=await res.json();render();
+ const sys=await fetch('/api/system');if(sys.ok){const s=await sys.json();
+  byId('ram-total').textContent=s.ram?'RAM '+(s.ram.used_kib/1048576).toFixed(1)+' / '+(s.ram.total_kib/1048576).toFixed(1)+' GiB':'RAM —';
+  byId('cpu-total').textContent=s.cpu===null?'CPU —':'CPU '+s.cpu.toFixed(1)+'%';
+ }
+}catch(e){byId('message').textContent='Monitor unavailable: '+e}finally{busy=false}}
 fetch('/api/capabilities').then(r=>r.json()).then(c=>{cache=c.cache;render()}).catch(()=>{});
 byId('sort').onchange=render;byId('search').oninput=render;refresh();setInterval(()=>{if(!document.hidden)refresh()},3000);
 </script></body></html>

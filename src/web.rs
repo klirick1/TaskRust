@@ -41,6 +41,8 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
         ("200 OK", "text/css; charset=utf-8", include_str!("../assets/dashboard.css").into())
     } else if first == "GET /api/processes HTTP/1.1" {
         ("200 OK", "application/json", monitor.lock().unwrap().snapshot())
+    } else if first == "GET /api/system HTTP/1.1" {
+        ("200 OK", "application/json", monitor.lock().unwrap().system_usage())
     } else if first == "GET /api/capabilities HTTP/1.1" {
         ("200 OK", "application/json", format!("{{\"cache\":{}}}", monitor::cache_supported()))
     } else if first == "GET /api/update/check HTTP/1.1" {
