@@ -1,5 +1,6 @@
 {
-  "version": "v0.1.7",
-  "versionCode": 8,
-  "zipUrl": "https://github.com/klirick1/TaskRust/releases/download/v0.1.7/TaskRust-magisk-v0.1.7.zip"
+  "version": "v0.1.8",
+  "versionCode": 9,
+  "zipUrl": "https://github.com/klirick1/TaskRust/releases/download/v0.1.8/TaskRust-magisk-v0.1.8.zip",
+  "changelog": "https://github.com/klirick1/TaskRust/releases/tag/v0.1.8"
 }
