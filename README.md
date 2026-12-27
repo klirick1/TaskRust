@@ -12,7 +12,7 @@ An Android process monitor and manual app-control dashboard written in Rust.
 ## Development
 
 Run `cargo test` and `cargo run` for a local build. Open
-`http://127.0.0.1:8765`. Android actions require a privileged daemon and Android
+`http://127.0.0.1:8767`. Android actions require a privileged daemon and Android
 command-line tools. Linux development hosts do not provide these tools.
 
 The server binds to loopback. For device testing, use ADB port forwarding.

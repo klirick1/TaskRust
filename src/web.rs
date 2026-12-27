@@ -31,8 +31,8 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
     let headers: Vec<_> = lines.take_while(|l| !l.is_empty()).collect();
     let header = |name: &str| headers.iter().filter_map(|l| l.split_once(':'))
         .find(|(k,_)| k.eq_ignore_ascii_case(name)).map(|(_,v)| v.trim());
-    let host_ok = header("Host") == Some("127.0.0.1:8765") || header("Host") == Some("localhost:8765");
-    let origin_ok = header("Origin").map_or(true, |o| o == "http://127.0.0.1:8765" || o == "http://localhost:8765");
+    let host_ok = header("Host") == Some("127.0.0.1:8767") || header("Host") == Some("localhost:8767");
+    let origin_ok = header("Origin").map_or(true, |o| o == "http://127.0.0.1:8767" || o == "http://localhost:8767");
     let (status, mime, body) = if !host_ok || !origin_ok {
         ("403 Forbidden", "text/plain", "Forbidden".into())
     } else if first == "GET / HTTP/1.1" {
@@ -61,7 +61,7 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
 }
 
 pub fn serve() -> std::io::Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:8765")?;
+    let listener = TcpListener::bind("127.0.0.1:8767")?;
     let monitor = Arc::new(Mutex::new(Monitor::default()));
     for stream in listener.incoming().flatten() {
         let _ = handle(stream, Arc::clone(&monitor));
