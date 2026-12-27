@@ -28,15 +28,27 @@ function byIdLater(){
  install.onclick=async()=>{if(!latest||!confirm('Install '+latest+'?'))return;install.disabled=true;try{const r=await fetch('/api/update/install?'+latest,{method:'POST',headers:{'X-TaskRust':'1'}});status.textContent=await r.text();if(!r.ok)return;const timer=setInterval(async()=>{try{const s=await fetch('/api/update/status');status.textContent=await s.text();if(status.textContent.includes('activated')){clearInterval(timer);location.reload()}}catch(e){}},2000);setTimeout(()=>clearInterval(timer),180000)}catch(e){status.textContent=String(e)}};
 }
 let rows=[], cache=false, busy=false;
+const expanded=new Set();
 const byId=id=>document.getElementById(id);
+function groupProcesses(processes){
+ const groups=new Map();
+ for(const r of processes){
+  const pkg=r.name.split(':')[0];
+  const isPackage=/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg);
+  const key=isPackage?'app:'+pkg:'pid:'+r.pid;
+  if(!groups.has(key))groups.set(key,{...r,key,package:pkg,rss:0,cpu:0,processes:[]});
+  const g=groups.get(key);g.rss+=r.rss;g.cpu+=r.cpu;g.processes.push(r);
+ }
+ return [...groups.values()];
+}
 function render(){
  const sort=byId('sort').value, q=byId('search').value.toLowerCase();
  const list=byId('list'); list.replaceChildren();
- rows.filter(r=>(r.name+' '+r.label).toLowerCase().includes(q)).sort((a,b)=>sort==='name'?a.label.localeCompare(b.label):b[sort]-a[sort]).forEach(r=>{
+ groupProcesses(rows).filter(r=>(r.package+' '+r.label).toLowerCase().includes(q)).sort((a,b)=>sort==='name'?a.label.localeCompare(b.label):b[sort]-a[sort]).forEach(r=>{
   const card=document.createElement('article'), name=document.createElement('div'), detail=document.createElement('small');
   card.className='rounded-xl bg-panel p-3 break-words';detail.className='text-slate-400';
   name.className='font-semibold leading-tight';name.textContent=r.label;
-  detail.className='block truncate text-xs text-slate-400';detail.textContent=r.name+' · PID '+r.pid;detail.title=detail.textContent;
+  detail.className='block truncate text-xs text-slate-400';detail.textContent=r.user_app?r.package:r.name+' · PID '+r.pid;detail.title=detail.textContent;
   const heading=document.createElement('div');heading.className='flex items-center gap-3';
   if(r.icon){
    const icon=document.createElement('img');icon.src='data:image/png;base64,'+r.icon;
@@ -47,17 +59,31 @@ function render(){
   heading.append(info);card.append(heading);
   const metrics=document.createElement('div');metrics.className='mt-3 flex flex-wrap gap-2 text-sm';
   const values=[['RAM',(r.rss/1048576).toFixed(1)+' MiB'],['CPU',r.cpu.toFixed(1)+'%']];
+  values.push(['Processes',r.processes.length]);
   if(r.user_app)values.push(['Cache',r.cache===null?'Unavailable':(r.cache/1048576).toFixed(1)+' MiB']);
   for(const [label,value] of values){
    const metric=document.createElement('span');metric.className='rounded-lg bg-slate-800 px-2 py-1 text-slate-300';
    metric.textContent=label+' '+value;metrics.append(metric);
   }
   card.append(metrics);
+  const details=document.createElement('details');details.className='mt-2 text-sm text-slate-400';
+  details.open=expanded.has(r.key);
+  const summary=document.createElement('summary');summary.className='cursor-pointer';summary.textContent='Process details';
+  details.append(summary);
+  const processes=document.createElement('ul');processes.className='mt-2 space-y-1';
+  for(const p of r.processes){
+   const item=document.createElement('li');item.className='break-words rounded-lg bg-slate-800 px-2 py-1';
+   item.textContent='PID '+p.pid+' · '+p.name+' · '+(p.rss/1048576).toFixed(1)+' MiB · '+p.cpu.toFixed(1)+'% CPU';
+   processes.append(item);
+  }
+  details.append(processes);
+  details.ontoggle=()=>{if(!details.isConnected)return;if(details.open)expanded.add(r.key);else expanded.delete(r.key)};
+  card.append(details);
   if(r.user_app){
    const actions=document.createElement('div');actions.className='mt-2 flex flex-wrap gap-2';
    for(const [label,action] of [['Force Stop','stop'],['Clear Cache','cache']]){
     const b=document.createElement('button');b.className='rounded-lg border border-line bg-slate-700 px-3 py-2 hover:bg-slate-600 disabled:opacity-45';b.textContent=label;b.disabled=action==='cache'&&!cache;
-    b.onclick=async()=>{const pkg=r.name.split(':')[0];if(!confirm(label+' '+r.label+'?'))return;
+    b.onclick=async()=>{const pkg=r.package;if(!confirm(label+' '+r.label+'?'))return;
      try{let res=await fetch('/api/action?action='+action+'&package='+encodeURIComponent(pkg),{method:'POST',headers:{'X-TaskRust':'1'}});byId('message').textContent=await res.text();}
      catch(e){byId('message').textContent=String(e)}
     }; actions.append(b);
