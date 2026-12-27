@@ -1,4 +1,4 @@
-use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, sync::{Arc, Mutex}, time::Duration};
+use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, process::Command, sync::{Arc, Mutex}, time::Duration};
 use crate::monitor::{self, Monitor};
 
 pub fn quote(s: &str) -> String {
@@ -43,6 +43,34 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
         ("200 OK", "application/json", monitor.lock().unwrap().snapshot())
     } else if first == "GET /api/capabilities HTTP/1.1" {
         ("200 OK", "application/json", format!("{{\"cache\":{}}}", monitor::cache_supported()))
+    } else if first == "GET /api/update/check HTTP/1.1" {
+        let result = Command::new("curl").args(["--fail", "--location", "--silent", "--proto", "=https",
+            "--proto-redir", "=https", "--max-time", "15",
+            "https://api.github.com/repos/klirick1/TaskRust/releases/latest"]).output();
+        let tag = result.ok().filter(|o| o.status.success()).and_then(|o| {
+            let json = String::from_utf8(o.stdout).ok()?;
+            let rest = json.split_once("\"tag_name\"")?.1.split_once(':')?.1.trim_start();
+            let tag = rest.strip_prefix('"')?.split_once('"')?.0;
+            valid_version(tag).then(|| tag.to_owned())
+        });
+        match tag {
+            Some(v) => ("200 OK", "text/plain", v),
+            None => ("502 Bad Gateway", "text/plain", "Unable to check GitHub".into()),
+        }
+    } else if first == "GET /api/update/status HTTP/1.1" {
+        ("200 OK", "text/plain", std::fs::read_to_string("/data/adb/taskrust/update-status").unwrap_or_else(|_| "Idle".into()))
+    } else if first.starts_with("POST /api/update/install?") && header("X-TaskRust") == Some("1") {
+        let version = first.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/update/install?");
+        if !valid_version(version) {
+            ("400 Bad Request", "text/plain", "Invalid version".into())
+        } else {
+            let result = Command::new("sh").arg("/data/adb/modules/taskrust/web-update.sh")
+                .arg(version).spawn();
+            match result {
+                Ok(_) => ("200 OK", "text/plain", "Update started".into()),
+                Err(e) => ("500 Internal Server Error", "text/plain", e.to_string()),
+            }
+        }
     } else if first.starts_with("POST /api/action?") && header("X-TaskRust") == Some("1") {
         let query = first.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/action?");
         let mut action = "";
@@ -58,6 +86,12 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
         }
     } else { ("404 Not Found", "text/plain", "Not found".into()) };
     write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{body}", body.len())
+}
+
+fn valid_version(s: &str) -> bool {
+    s.len() <= 24 && s.strip_prefix('v').map_or(false, |v| {
+        v.split('.').count() == 3 && v.split('.').all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+    })
 }
 
 pub fn serve() -> std::io::Result<()> {

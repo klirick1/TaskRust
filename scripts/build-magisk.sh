@@ -17,7 +17,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/bin" "$stage/META-INF/com/google/android"
 install -m 755 "${CARGO_TARGET_DIR:-$root/target}/aarch64-linux-android/release/taskrust" "$stage/bin/taskrust"
 install -m 644 magisk/module.prop "$stage/module.prop"
-install -m 755 magisk/service.sh magisk/customize.sh "$stage/"
+install -m 755 magisk/service.sh magisk/customize.sh magisk/apply-live.sh magisk/web-update.sh "$stage/"
 install -m 755 magisk/update-binary "$stage/META-INF/com/google/android/update-binary"
 printf '#MAGISK\n' > "$stage/META-INF/com/google/android/updater-script"
 touch "$stage/skip_mount"
@@ -25,4 +25,5 @@ archive="$root/releases/TaskRust-magisk-$version.zip"
 test ! -e "$archive" || { echo "Archive already exists: $archive" >&2; exit 1; }
 (cd "$stage" && zip -q -r -9 "$archive" .)
 unzip -tq "$archive"
+(cd "$root/releases" && sha256sum "TaskRust-magisk-$version.zip" > "TaskRust-magisk-$version.zip.sha256")
 echo "$archive"

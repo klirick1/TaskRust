@@ -7,7 +7,20 @@
 <p class="my-3"><label>Sort <select class="rounded-lg border border-line bg-panel p-2" id="sort"><option value="rss">RAM</option><option value="cpu">CPU</option><option value="name">Name</option></select></label></p>
 <input class="w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
 <p class="my-2 text-blue-300" id="message" role="status"></p><main class="space-y-2" id="list"></main>
+<section class="my-4 rounded-xl bg-panel p-3">
+ <h2 class="font-semibold">Updates</h2>
+ <button class="rounded-lg bg-slate-700 px-3 py-2" id="check">Check for update</button>
+ <button class="rounded-lg bg-slate-700 px-3 py-2 disabled:opacity-45" id="install" disabled>Install update</button>
+ <p class="text-slate-400" id="update-status" role="status"></p>
+</section>
 <script>
+let latest='';
+byIdLater();
+function byIdLater(){
+ const check=document.getElementById('check'), install=document.getElementById('install'), status=document.getElementById('update-status');
+ check.onclick=async()=>{status.textContent='Checking GitHub';try{const r=await fetch('/api/update/check');if(!r.ok)throw Error(await r.text());latest=await r.text();status.textContent='Latest '+latest;install.disabled=false}catch(e){status.textContent=String(e);install.disabled=true}};
+ install.onclick=async()=>{if(!latest||!confirm('Install '+latest+'?'))return;install.disabled=true;try{const r=await fetch('/api/update/install?'+latest,{method:'POST',headers:{'X-TaskRust':'1'}});status.textContent=await r.text();if(!r.ok)return;const timer=setInterval(async()=>{try{const s=await fetch('/api/update/status');status.textContent=await s.text();if(status.textContent.includes('activated')){clearInterval(timer);location.reload()}}catch(e){}},2000);setTimeout(()=>clearInterval(timer),180000)}catch(e){status.textContent=String(e)}};
+}
 let rows=[], cache=false, busy=false;
 const byId=id=>document.getElementById(id);
 function render(){
