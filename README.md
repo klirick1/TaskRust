@@ -1,11 +1,22 @@
 # TaskRust
 
-TaskRust is a planned Android task manager built around a Rust daemon and a local web dashboard. The initial scope is read-only monitoring of processes and system resources on rooted Android devices.
+An Android process monitor and manual app-control dashboard written in Rust.
 
-## Planned components
+## Current prototype
 
-- Rust daemon for CPU, memory, and I/O statistics from `/proc`.
-- Local web dashboard for process lists and resource usage.
-- Magisk module for running the daemon on rooted devices.
+- Lists readable processes with RSS, sampled CPU usage and PID.
+- Refreshes the local dashboard every three seconds while visible.
+- Offers Force Stop for installed third-party packages.
+- Offers Clear Cache only when Android advertises the cache-only command.
 
-Implementation and device testing are pending.
+## Development
+
+Run `cargo test` and `cargo run` for a local build. Open
+`http://127.0.0.1:8765`. Android actions require a privileged daemon and Android
+command-line tools. Linux development hosts do not provide these tools.
+
+The server binds to loopback. For device testing, use ADB port forwarding.
+Build an ARM64 Magisk ZIP with `bash scripts/build-magisk.sh` after installing
+the Rust Android target, NDK, Node.js and ZIP tools. The archive is written to
+`releases/`. Installation and runtime behavior still require device testing.
+Cache-only support is detected at runtime on the target ROM.

@@ -1,0 +1,6 @@
+id=taskrust
+name=TaskRust
+version=v0.1.0
+versionCode=1
+author=klirick1
+description=Local Android process monitor and manual app controls.

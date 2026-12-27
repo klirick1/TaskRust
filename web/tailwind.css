@@ -1,0 +1,8 @@
+@import "tailwindcss" source(none);
+@source "./index.html";
+
+@theme {
+  --color-canvas: #101722;
+  --color-panel: #192435;
+  --color-line: #43536a;
+}

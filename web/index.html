@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TaskRust</title>
+<link rel="stylesheet" href="/dashboard.css">
+<body class="mx-auto max-w-5xl bg-canvas p-4 font-sans text-slate-200">
+<h1 class="text-2xl font-bold">TaskRust</h1><small class="text-slate-400">Process monitor · local device</small>
+<p class="my-3"><label>Sort <select class="rounded-lg border border-line bg-panel p-2" id="sort"><option value="rss">RAM</option><option value="cpu">CPU</option><option value="name">Name</option></select></label></p>
+<input class="w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
+<p class="my-2 text-blue-300" id="message" role="status"></p><main class="space-y-2" id="list"></main>
+<script>
+let rows=[], cache=false, busy=false;
+const byId=id=>document.getElementById(id);
+function render(){
+ const sort=byId('sort').value, q=byId('search').value.toLowerCase();
+ const list=byId('list'); list.replaceChildren();
+ rows.filter(r=>r.name.toLowerCase().includes(q)).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):b[sort]-a[sort]).forEach(r=>{
+  const card=document.createElement('article'), name=document.createElement('div'), detail=document.createElement('small');
+  card.className='rounded-xl bg-panel p-3 break-words';detail.className='text-slate-400';
+  name.className='font-semibold';name.textContent=r.name;detail.textContent='PID '+r.pid+' · '+(r.rss/1048576).toFixed(1)+' MiB RSS · '+r.cpu.toFixed(1)+'% CPU';
+  card.append(name,detail);
+  if(/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(r.name)){
+   const actions=document.createElement('div');actions.className='mt-2 flex flex-wrap gap-2';
+   for(const [label,action] of [['Force Stop','stop'],['Clear Cache','cache']]){
+    const b=document.createElement('button');b.className='rounded-lg border border-line bg-slate-700 px-3 py-2 hover:bg-slate-600 disabled:opacity-45';b.textContent=label;b.disabled=action==='cache'&&!cache;
+    b.onclick=async()=>{if(!confirm(label+' '+r.name+'?'))return;
+     try{let res=await fetch('/api/action?action='+action+'&package='+encodeURIComponent(r.name),{method:'POST',headers:{'X-TaskRust':'1'}});byId('message').textContent=await res.text();}
+     catch(e){byId('message').textContent=String(e)}
+    }; actions.append(b);
+   } card.append(actions);
+  }
+  list.append(card);
+ });
+}
+async function refresh(){if(busy)return;busy=true;try{const res=await fetch('/api/processes');if(!res.ok)throw Error(res.status);rows=await res.json();render()}catch(e){byId('message').textContent='Monitor unavailable: '+e}finally{busy=false}}
+fetch('/api/capabilities').then(r=>r.json()).then(c=>{cache=c.cache;render()}).catch(()=>{});
+byId('sort').onchange=render;byId('search').oninput=render;refresh();setInterval(()=>{if(!document.hidden)refresh()},3000);
+</script></body></html>
