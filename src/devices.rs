@@ -3,6 +3,31 @@ use std::{collections::HashMap, sync::{Mutex, OnceLock}};
 
 type Samples = HashMap<u32, (u64, u64)>;
 static CPU_SAMPLES: OnceLock<Mutex<HashMap<String, (Instant, Samples)>>> = OnceLock::new();
+static SYSTEM_SAMPLES: OnceLock<Mutex<HashMap<String, (u64, u64)>>> = OnceLock::new();
+
+fn system_usage(address: &str) -> Result<String, String> {
+    let data = run(&["-s", address, "shell", "cat /proc/meminfo; echo __TASKRUST_CPU__; head -n 1 /proc/stat"])?;
+    let (mem, stat) = data.split_once("__TASKRUST_CPU__").ok_or("System counters unavailable")?;
+    let memory = |key: &str| mem.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok());
+    let total = memory("MemTotal:").filter(|v| *v > 0).ok_or("Memory unavailable")?;
+    let available = memory("MemAvailable:").or_else(|| memory("MemFree:")).ok_or("Memory unavailable")?;
+    let fields: Vec<u64> = stat.trim().strip_prefix("cpu ").unwrap_or_default().split_whitespace().take(8).filter_map(|v| v.parse().ok()).collect();
+    let cpu = if fields.len() >= 4 {
+        let total: u64 = fields.iter().sum();
+        let idle = fields[3] + fields.get(4).copied().unwrap_or(0);
+        let mut samples = SYSTEM_SAMPLES.get_or_init(Default::default).lock().unwrap();
+        let result = samples.get(address).and_then(|(old_total, old_idle)| {
+            let delta = total.checked_sub(*old_total)?;
+            let idle_delta = idle.checked_sub(*old_idle)?;
+            if delta == 0 || idle_delta > delta { return None; }
+            Some(format!("{:.1}", 100.0 * (delta - idle_delta) as f64 / delta as f64))
+        });
+        if samples.len() >= 32 && !samples.contains_key(address) { samples.clear(); }
+        samples.insert(address.to_owned(), (total, idle));
+        result
+    } else { None }.unwrap_or_else(|| "null".into());
+    Ok(format!("{{\"total_kib\":{total},\"available_kib\":{},\"cpu\":{cpu}}}", available.min(total)))
+}
 
 fn stat_ticks(line: &str) -> Option<(u32, u64, u64)> {
     let pid = line.split_whitespace().next()?.parse().ok()?;
@@ -99,6 +124,7 @@ pub fn request(action: &str, address: &str, pin: &str) -> Result<String, String>
         "pair" if crate::lan::valid_pin(pin) => run(&["pair", address, pin]),
         "connect" => run(&["connect", address]),
         "disconnect" => run(&["disconnect", address]),
+        "system" => system_usage(address),
         "info" => {
             let model = run(&["-s", address, "shell", "getprop", "ro.product.model"])?;
             let mem = run(&["-s", address, "shell", "cat", "/proc/meminfo"])?;

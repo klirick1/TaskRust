@@ -62,11 +62,11 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
                 match k { "action" => action = v, "address" => address = v, _ => {} }
             }
         }
-        let result = if matches!(action, "list" | "info" | "processes" | "caches") {
+        let result = if matches!(action, "list" | "info" | "system" | "processes" | "caches") {
             crate::devices::request(action, address, "")
         } else { Err("Invalid read action".into()) };
         match result {
-            Ok(body) => ("200 OK", if matches!(action, "info" | "caches" | "processes") { "application/json" } else { "text/plain" }, body),
+            Ok(body) => ("200 OK", if matches!(action, "info" | "system" | "caches" | "processes") { "application/json" } else { "text/plain" }, body),
             Err(e) => ("400 Bad Request", "text/plain", e),
         }
     } else if local && first.starts_with("POST /api/devices?") && header("X-TaskRust") == Some("1") {
@@ -156,6 +156,7 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
         }
         match monitor::action(action, package) {
             Ok(()) => {
+                if action == "cache" { monitor.lock().unwrap().invalidate_cache(); }
                 ("200 OK", "text/plain", "Success".into())
             }
             Err(e) => ("400 Bad Request", "text/plain", e),

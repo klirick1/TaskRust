@@ -15,6 +15,10 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    pub fn invalidate_cache(&mut self) {
+        self.cache_sizes.clear();
+        self.cache_sampled = None;
+    }
     pub fn system_usage(&mut self) -> String {
         let mem = fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
             let value = |key: &str| s.lines().find_map(|line|
@@ -185,11 +189,18 @@ pub fn action(action: &str, package: &str) -> Result<(), String> {
     let mut cmd = Command::new("am");
     match action {
         "stop" => { cmd.args(["force-stop", "--user", "0", package]); }
+        "cache" => {
+            let help = Command::new("cmd").args(["package", "help"]).output().map_err(|e| e.to_string())?;
+            if !help.status.success() || !String::from_utf8_lossy(&help.stdout).contains("--cache-only") {
+                return Err("Cache-only operation unsupported".into());
+            }
+            cmd = Command::new("cmd"); cmd.args(["package", "clear", "--user", "0", "--cache-only", package]);
+        }
         _ => return Err("Action unsupported".into()),
     }
     let out = cmd.output().map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() || stdout.contains("Failure") {
+    if !out.status.success() || stdout.contains("Failure") || (action == "cache" && !stdout.contains("Success")) {
         return Err(format!("Android action failed: {} {}", stdout.trim(), String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(())
