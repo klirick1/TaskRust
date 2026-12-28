@@ -16,7 +16,7 @@ fn remote_labels(address: &str) -> AppMetadata {
     let path = format!("/data/local/tmp/taskrust-labels-{}.jar", std::process::id());
     let result = (|| -> Result<String, String> {
         run(&["-s", address, "push", "/data/adb/modules/taskrust/bin/app-labels.jar", &path])?;
-        run(&["-s", address, "shell", &format!("CLASSPATH={path} app_process /system/bin AppLabels")])
+        run(&["-s", address, "shell", &format!("CLASSPATH={path} app_process /system/bin AppLabels --all")])
     })();
     let _ = run(&["-s", address, "shell", "rm", "-f", &path]);
     let mut data = HashMap::new();
