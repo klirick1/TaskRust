@@ -1,4 +1,49 @@
 use std::{process::{Command, Stdio}, time::{Duration, Instant}, sync::atomic::{AtomicU64, Ordering}};
+use std::{collections::HashMap, sync::{Mutex, OnceLock}};
+
+type Samples = HashMap<u32, (u64, u64)>;
+static CPU_SAMPLES: OnceLock<Mutex<HashMap<String, (Instant, Samples)>>> = OnceLock::new();
+
+fn stat_ticks(line: &str) -> Option<(u32, u64, u64)> {
+    let pid = line.split_whitespace().next()?.parse().ok()?;
+    let fields: Vec<_> = line.rsplit_once(')')?.1.split_whitespace().collect();
+    Some((pid, fields.get(11)?.parse::<u64>().ok()?.checked_add(fields.get(12)?.parse().ok()?)?, fields.get(19)?.parse().ok()?))
+}
+
+fn processes(address: &str) -> Result<String, String> {
+    // Read all counters in one shell session to avoid one ADB call per PID.
+    let script = "getconf CLK_TCK; ps -A -o PID,RSS,NAME; echo __TASKRUST_STAT__; for p in /proc/[0-9]*; do IFS= read -r line < \"$p/stat\" 2>/dev/null && echo \"$line\"; done; true";
+    let data = run(&["-s", address, "shell", script])?;
+    let (head, stats) = data.split_once("__TASKRUST_STAT__").ok_or("Process counters unavailable")?;
+    let mut lines = head.lines();
+    let hz = lines.next().and_then(|s| s.trim().parse::<f64>().ok()).filter(|v| *v > 0.0);
+    let header = lines.next().unwrap_or_default();
+    if !header.contains("PID") { return Err("Process list unavailable".into()); }
+    let next: Samples = stats.lines().filter_map(stat_ticks).map(|(pid, ticks, start)| (pid, (ticks, start))).collect();
+    let now = Instant::now();
+    let mut samples = CPU_SAMPLES.get_or_init(Default::default).lock().unwrap();
+    let previous = samples.get(address);
+    let elapsed = previous.map(|(t, _)| now.duration_since(*t).as_secs_f64()).unwrap_or(0.0);
+    let mut rows = Vec::new();
+    for line in lines {
+        let mut parts = line.split_whitespace();
+        let Some(pid) = parts.next().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        let Some(rss) = parts.next().and_then(|s| s.parse::<u64>().ok()) else { continue };
+        let name = parts.collect::<Vec<_>>().join(" ");
+        let cpu = hz.and_then(|hz| {
+            if elapsed <= 0.0 { return None; }
+            let (_, old) = previous?;
+            let (ticks, start) = next.get(&pid)?;
+            let (before, old_start) = old.get(&pid)?;
+            if start != old_start || ticks < before { return None; }
+            Some(format!("{:.1}", (ticks - before) as f64 / hz / elapsed * 100.0))
+        }).unwrap_or_else(|| "null".into());
+        rows.push(format!("{{\"pid\":{pid},\"rss\":{},\"name\":{},\"cpu\":{cpu}}}", rss.saturating_mul(1024), crate::web::quote(&name)));
+    }
+    if samples.len() >= 32 && !samples.contains_key(address) { samples.clear(); }
+    samples.insert(address.to_owned(), (now, next));
+    Ok(format!("[{}]", rows.join(",")))
+}
 
 const ADB: &str = "/data/adb/modules/taskrust/bin/adb";
 const HOME: &str = "/data/adb/taskrust/adb";
@@ -61,7 +106,7 @@ pub fn request(action: &str, address: &str, pin: &str) -> Result<String, String>
             Ok(format!("{{\"model\":{},\"total_kib\":{},\"available_kib\":{}}}",
                 crate::web::quote(model.trim()), value("MemTotal:").unwrap_or(0), value("MemAvailable:").unwrap_or(0)))
         }
-        "processes" => run(&["-s", address, "shell", "ps", "-A", "-o", "PID,RSS,NAME"]),
+        "processes" => processes(address),
         "caches" => {
             let data = run(&["-s", address, "shell", "dumpsys", "diskstats"])?;
             let line = |key: &str| data.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_default();
@@ -94,6 +139,11 @@ pub fn manage(action: &str, address: &str, package: &str) -> Result<String, Stri
 
 #[cfg(test)]
 mod tests {
+    #[test] fn parses_stat_with_parentheses() {
+        let mut fields = vec!["0"; 20]; fields[0] = "S"; fields[11] = "12"; fields[12] = "3"; fields[19] = "42";
+        assert_eq!(super::stat_ticks(&format!("123 (my ) app) {}", fields.join(" "))), Some((123, 15, 42)));
+        assert_eq!(super::stat_ticks("invalid"), None);
+    }
     #[test] fn validates_endpoints() {
         assert!(super::endpoint("192.168.18.45:33601"));
         assert!(!super::endpoint("192.168.18.45:1;id"));

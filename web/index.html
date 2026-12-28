@@ -88,14 +88,14 @@
 <script>
 let latest='', installed='';
 let selectedDevice='';
-let deviceTab='', deviceRows=[], deviceSort={key:'rss',desc:true};
+let deviceTab='', deviceRows=[], deviceSort={key:'rss',desc:true}, deviceRefreshing=false;
 async function deviceCall(action,address='',pin='',pkg=''){
  const res=await fetch('/api/devices?action='+action+'&address='+encodeURIComponent(address).replace(/%3A/gi,':')+'&package='+encodeURIComponent(pkg),{
   method:['pair','connect','disconnect','stop'].includes(action)?'POST':'GET',
   headers:{'X-TaskRust':'1','X-TaskRust-Pin':pin}
  });
  if(!res.ok)throw Error(await res.text());
- return ['info','caches'].includes(action)?res.json():res.text();
+ return ['info','caches','processes'].includes(action)?res.json():res.text();
 }
 const deviceEl=id=>document.getElementById('device-'+id);
 async function deviceList(){
@@ -111,6 +111,13 @@ async function deviceList(){
  }
 }
 function deviceRun(fn){return async()=>{try{deviceEl('status').textContent='Working…';await fn();if(deviceEl('status').textContent==='Working…')deviceEl('status').textContent='Done';}catch(e){deviceEl('status').textContent=e.message;}}}
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function verifyStop(pkg,address){
+ await delay(3000);
+ if(address){const ps=await deviceCall('processes',address);return ps.some(r=>r.name===pkg||r.name.startsWith(pkg+':'));}
+ const res=await fetch('/api/processes',{cache:'no-store'});if(!res.ok)throw Error('Verification unavailable');
+ return (await res.json()).some(r=>r.name===pkg||r.name.startsWith(pkg+':'));
+}
 for(const action of ['pair','connect'])deviceEl(action).onclick=deviceRun(async()=>{
  const address=deviceEl('address').value.trim(), pin=deviceEl('pin').value;
  const result=await deviceCall(action,address,pin);deviceEl('pin').value='';deviceEl('status').textContent=result.trim();await deviceList();
@@ -129,30 +136,31 @@ async function loadDeviceTab(tab){
  if(tab==='caches')deviceRows=data.map(r=>({...r,name:r.package}));
  else {
   const groups=new Map();
-  for(const m of data.split('\n').slice(1).map(l=>l.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean)){
-   const [,pid,rss,name]=m,pkg=name.split(':')[0],key=/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)?pkg:'PID '+pid;
-   if(!groups.has(key))groups.set(key,{name:key,rss:0,processes:[]});
-   const g=groups.get(key);g.rss+=Number(rss)*1024;g.processes.push({pid,name,rss:Number(rss)*1024});
+  for(const {pid,rss,name,cpu} of data){
+   const pkg=name.split(':')[0],key=/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)?pkg:'PID '+pid;
+   if(!groups.has(key))groups.set(key,{name:key,rss:0,cpu:null,processes:[]});
+   const g=groups.get(key);g.rss+=rss;if(cpu!==null)g.cpu=(g.cpu??0)+cpu;g.processes.push({pid,name,rss,cpu});
   }deviceRows=[...groups.values()];
  }renderDeviceRows();
 }
 function renderDeviceRows(){
  const results=deviceEl('results'), q=deviceEl('search').value.toLowerCase(), metric=deviceTab==='caches'?'cache':'rss';
- results.replaceChildren();const columns=document.createElement('div');columns.className='grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2 px-3 py-2 text-xs text-slate-400';
- for(const [label,key] of [['Application','name'],[metric==='cache'?'Cache':'RAM',metric]]){
+ results.replaceChildren();const columns=document.createElement('div');columns.className='grid gap-2 px-3 py-2 text-xs text-slate-400 '+(metric==='cache'?'grid-cols-[minmax(0,1fr)_5.5rem]':'grid-cols-[minmax(0,1fr)_4.5rem_5.5rem]');
+ for(const [label,key] of (metric==='cache'?[['Application','name'],['Cache','cache']]:[['Application','name'],['CPU','cpu'],['RAM','rss']])){
   const b=document.createElement('button');b.className='text-left '+(deviceSort.key===key?'font-semibold text-blue-300':'text-slate-400');
   b.textContent=label+(deviceSort.key===key?(deviceSort.desc?' ▾':' ▴'):'');
   b.onclick=()=>{deviceSort= deviceSort.key===key?{key,desc:!deviceSort.desc}:{key,desc:key!== 'name'};renderDeviceRows();};columns.append(b);
  }results.append(columns);
- const items=deviceRows.filter(r=>r.name.toLowerCase().includes(q)).sort((a,b)=>(deviceSort.key==='name'?a.name.localeCompare(b.name):a[metric]-b[metric])*(deviceSort.desc?-1:1)||a.name.localeCompare(b.name));
+ const items=deviceRows.filter(r=>r.name.toLowerCase().includes(q)).sort((a,b)=>(deviceSort.key==='name'?a.name.localeCompare(b.name):(a[deviceSort.key]??-1)-(b[deviceSort.key]??-1))*(deviceSort.desc?-1:1)||a.name.localeCompare(b.name));
  if(!items.length){const p=document.createElement('p');p.className='text-sm text-slate-400';p.textContent='No matching applications';results.append(p);}
  for(const r of items){
   const card=document.createElement('article');card.className='rounded-lg bg-panel';
   const details=document.createElement('details'), key='device:'+selectedDevice+':'+deviceTab+':'+r.name;details.open=expanded.has(key);
-  const summary=document.createElement('summary');summary.className='grid cursor-pointer grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-2 text-sm';
+  const summary=document.createElement('summary');summary.className='grid cursor-pointer items-center gap-2 px-3 py-2 text-sm '+(metric==='cache'?'grid-cols-[minmax(0,1fr)_5.5rem]':'grid-cols-[minmax(0,1fr)_4.5rem_5.5rem]');
   const app=document.createElement('span');app.className='flex min-w-0 items-center gap-2';
   const arrow=document.createElement('span');arrow.className='text-slate-400';arrow.textContent=details.open?'▾':'▸';app.append(arrow);
   const name=document.createElement('span');name.className='min-w-0 truncate font-medium';name.textContent=r.name;app.append(name);summary.append(app);
+  if(metric==='rss'){const cpu=document.createElement('span');cpu.className='rounded bg-slate-800 px-1 py-1 text-right tabular-nums';cpu.textContent=r.cpu==null?'—':r.cpu.toFixed(1)+'%';summary.append(cpu);}
   const size=document.createElement('span');size.className='rounded px-1 py-1 text-right tabular-nums '+(r[metric]>=100*1048576?'bg-blue-800 text-blue-100':'bg-slate-800 text-slate-200');
   size.textContent=r[metric]<1048576?(r[metric]/1024).toFixed(0)+' KiB':(r[metric]/1048576).toFixed(1)+' MiB';summary.append(size);details.append(summary);
   const content=document.createElement('div');content.className='space-y-2 px-3 pb-3 text-xs text-slate-400';
@@ -160,10 +168,26 @@ function renderDeviceRows(){
   const pkg=r.name,address=selectedDevice;
   if(deviceTab==='processes'&&/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)){
    const stop=document.createElement('button');stop.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200';stop.textContent='Force Stop';
-   stop.onclick=deviceRun(async()=>{if(confirm('Force stop '+pkg+' on '+address+'?'))await deviceCall('stop',address,'',pkg);});content.append(stop);
+   stop.onclick=async()=>{if(!confirm('Force stop '+pkg+' on '+address+'?'))return;stop.disabled=true;stop.textContent='Checking…';
+    try{await deviceCall('stop',address,'',pkg);const running=await verifyStop(pkg,address);stop.textContent=running?'Running again':'Stopped';}
+    catch(e){stop.textContent='Status unknown';deviceEl('status').textContent=e.message;}finally{stop.disabled=false;}};content.append(stop);
   }
   details.append(content);details.ontoggle=()=>{if(!details.isConnected)return;arrow.textContent=details.open?'▾':'▸';if(details.open)expanded.add(key);else expanded.delete(key);};card.append(details);results.append(card);
  }
+}
+async function refreshDeviceProcesses(){
+ if(deviceRefreshing||!selectedDevice||deviceTab!=='processes'||byId('devices-panel').hidden||deviceEl('detail').hidden)return;
+ const address=selectedDevice;deviceRefreshing=true;
+ try{
+  const data=await deviceCall('processes',address);if(address!==selectedDevice||deviceTab!=='processes')return;
+  const groups=new Map();
+  for(const {pid,rss,name,cpu} of data){
+   const pkg=name.split(':')[0],key=/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)?pkg:'PID '+pid;
+   if(!groups.has(key))groups.set(key,{name:key,rss:0,cpu:null,processes:[]});
+   const g=groups.get(key);g.rss+=rss;if(cpu!==null)g.cpu=(g.cpu??0)+cpu;g.processes.push({pid,name,rss,cpu});
+  }
+  deviceRows=[...groups.values()];renderDeviceRows();
+ }catch(e){deviceEl('status').textContent='Process refresh failed: '+e.message;}finally{deviceRefreshing=false;}
 }
 deviceEl('processes').onclick=deviceRun(()=>loadDeviceTab('processes'));
 deviceEl('caches').onclick=deviceRun(()=>loadDeviceTab('caches'));
@@ -253,7 +277,11 @@ function render(){
   const content=document.createElement('div');content.className='space-y-2 px-3 pb-3 text-xs text-slate-400';
   const pkg=document.createElement('p');pkg.textContent=r.user_app?r.package:r.name;content.append(pkg);
   for(const p of r.processes){const line=document.createElement('p');line.className='break-words rounded bg-slate-800 px-2 py-1';line.textContent='PID '+p.pid+' · '+p.name+' · '+p.cpu.toFixed(1)+'% · '+(p.rss/1048576).toFixed(1)+' MiB';content.append(line);}
-  if(r.user_app){const stop=document.createElement('button');stop.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200';stop.textContent='Force Stop';stop.onclick=async()=>{if(!confirm('Force Stop '+r.label+'?'))return;try{const res=await fetch('/api/action?action=stop&package='+encodeURIComponent(r.package),{method:'POST',headers:{'X-TaskRust':'1'}});byId('message').textContent=await res.text();}catch(e){byId('message').textContent=String(e)}};content.append(stop);}
+  if(r.user_app){const stop=document.createElement('button');stop.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200';stop.textContent='Force Stop';stop.onclick=async()=>{
+   if(!confirm('Force Stop '+r.label+'?'))return;stop.disabled=true;stop.textContent='Checking…';
+   try{const res=await fetch('/api/action?action=stop&package='+encodeURIComponent(r.package),{method:'POST',headers:{'X-TaskRust':'1'}});const message=await res.text();if(!res.ok)throw Error(message);
+    stop.textContent=(await verifyStop(r.package))?'Running again':'Stopped';byId('message').textContent=r.label+' · '+stop.textContent;
+   }catch(e){stop.textContent='Status unknown';byId('message').textContent=String(e);}finally{stop.disabled=false;}};content.append(stop);}
   details.append(content);details.ontoggle=()=>{if(!details.isConnected)return;arrow.textContent=details.open?'▾':'▸';if(details.open)expanded.add(r.key);else expanded.delete(r.key)};
   card.append(details);list.append(card);
  });
@@ -302,5 +330,5 @@ async function refresh(){if(busy)return;busy=true;try{
   byId('cpu-total').textContent=s.cpu===null?'CPU —':'CPU '+s.cpu.toFixed(1)+'%';
  }
 }catch(e){byId('message').textContent='Monitor unavailable: '+e}finally{busy=false}}
-byId('search').oninput=render;selectTab('process');refresh();setInterval(()=>{if(!document.hidden){if(tab==='process')refresh();else if(tab==='cache'&&Date.now()-cacheLoaded>60000)refreshCache();}},3000);
+byId('search').oninput=render;selectTab('process');refresh();setInterval(()=>{if(!document.hidden){if(tab==='process')refresh();else if(tab==='cache'&&Date.now()-cacheLoaded>60000)refreshCache();else if(tab==='devices')refreshDeviceProcesses();}},3000);
 </script></body></html>

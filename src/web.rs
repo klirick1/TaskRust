@@ -66,7 +66,7 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
             crate::devices::request(action, address, "")
         } else { Err("Invalid read action".into()) };
         match result {
-            Ok(body) => ("200 OK", if matches!(action, "info" | "caches") { "application/json" } else { "text/plain" }, body),
+            Ok(body) => ("200 OK", if matches!(action, "info" | "caches" | "processes") { "application/json" } else { "text/plain" }, body),
             Err(e) => ("400 Bad Request", "text/plain", e),
         }
     } else if local && first.starts_with("POST /api/devices?") && header("X-TaskRust") == Some("1") {
