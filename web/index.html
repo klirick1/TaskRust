@@ -19,36 +19,65 @@
 <input class="mt-1 mb-3 w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
 <p class="my-2 text-blue-300" id="message" role="status"></p><main class="space-y-2" id="list"></main>
 </section>
-<section id="about-panel" hidden class="my-4 rounded-xl bg-panel p-3">
- <h2 class="mb-3 text-lg font-semibold">About TaskRust</h2>
- <p class="mb-3 text-sm text-slate-400" id="installed-version">Installed version —</p>
- <section id="lan-settings" hidden class="mb-4 space-y-2">
-  <h2 class="font-semibold">LAN Access</h2>
-  <label class="block text-sm text-slate-400" for="lan-pin">Static PIN · 6 digits</label>
-  <input id="lan-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Leave blank to keep PIN" class="w-full rounded-lg border border-line bg-panel p-2">
-  <label class="flex items-center gap-2"><input id="lan-enabled" type="checkbox"> Enable LAN access</label>
-  <button id="lan-save" class="rounded-lg bg-slate-700 px-3 py-2">Save LAN settings</button>
+<section id="about-panel" hidden class="my-4 space-y-3">
+ <article class="rounded-xl bg-panel p-3">
+ <h2 class="text-lg font-semibold">About TaskRust</h2>
+ <p class="text-sm text-slate-400" id="installed-version">Installed version —</p>
+ </article>
+ <section id="lan-settings" hidden class="space-y-2 rounded-xl bg-panel p-3">
+  <div class="flex items-center justify-between gap-2">
+   <h2 class="text-lg font-semibold">LAN Access</h2>
+   <label class="flex items-center gap-2 text-sm text-slate-400"><span id="lan-state">Off</span>
+    <span class="relative inline-flex">
+     <input id="lan-enabled" type="checkbox" role="switch" class="peer sr-only" aria-label="Enable LAN access">
+     <span class="h-6 w-11 rounded-full bg-slate-600 transition-colors peer-checked:bg-blue-600 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-300"></span>
+     <span class="pointer-events-none absolute left-1 top-1 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-5"></span>
+    </span>
+   </label>
+  </div>
+  <button id="lan-change" class="rounded-lg bg-slate-700 px-3 py-2 text-sm">Change PIN</button>
+  <div id="lan-editor" hidden class="space-y-2">
+   <label class="block text-sm text-slate-400" for="lan-pin">New PIN · 6 digits</label>
+   <input id="lan-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Enter 6-digit PIN" class="w-full rounded-lg border border-line bg-canvas p-2">
+   <div class="flex gap-2">
+    <button id="lan-save" class="rounded-lg bg-blue-600 px-3 py-2 text-sm">Save PIN</button>
+    <button id="lan-cancel" class="rounded-lg bg-slate-700 px-3 py-2 text-sm">Cancel</button>
+   </div>
+  </div>
   <p id="lan-status" class="text-sm text-slate-400" role="status"></p>
   <p class="text-xs text-slate-400">Use a trusted network. HTTP does not encrypt the PIN.</p>
  </section>
- <h2 class="font-semibold">Updates</h2>
+ <article class="space-y-2 rounded-xl bg-panel p-3">
+ <h2 class="text-lg font-semibold">Updates</h2>
  <button class="rounded-lg bg-slate-700 px-3 py-2" id="check">Check for update</button>
  <button class="rounded-lg bg-slate-700 px-3 py-2 disabled:opacity-45" id="install" disabled>Install update</button>
  <p class="text-slate-400" id="update-status" role="status"></p>
+ </article>
 </section>
 <script>
 let latest='', installed='';
 fetch('/api/capabilities').then(r=>r.json()).then(async c=>{
  if(!c.local){document.getElementById('install').hidden=true;return;}
  const r=await fetch('/api/lan');if(!r.ok)return;const l=await r.json();
- document.getElementById('lan-settings').hidden=false;document.getElementById('lan-enabled').checked=l.enabled;
- document.getElementById('lan-save').onclick=async()=>{
-  const pin=document.getElementById('lan-pin').value, enabled=document.getElementById('lan-enabled').checked, status=document.getElementById('lan-status');
-  if(pin&&!/^\d{6}$/.test(pin)){status.textContent='Enter exactly 6 digits';return;}
-  try{const res=await fetch('/api/lan?enabled='+(enabled?'1':'0'),{method:'POST',headers:{'X-TaskRust':'1','X-TaskRust-Pin':pin}});
-   status.textContent=await res.text();if(res.ok)document.getElementById('lan-pin').value='';
-  }catch(e){status.textContent='Save failed';}
+ const el=id=>document.getElementById(id), toggle=el('lan-enabled'), status=el('lan-status'), editor=el('lan-editor');
+ let enabled=l.enabled;
+ function sync(){toggle.checked=enabled;el('lan-state').textContent=enabled?'On':'Off';}
+ function closeEditor(){editor.hidden=true;el('lan-pin').value='';}
+ async function save(next,pin){
+  toggle.disabled=true;
+  try{const res=await fetch('/api/lan?enabled='+(next?'1':'0'),{method:'POST',headers:{'X-TaskRust':'1','X-TaskRust-Pin':pin}});
+   const message=await res.text();if(!res.ok)throw Error(message);
+   enabled=next;status.textContent=pin?'PIN saved':('LAN access '+(enabled?'enabled':'disabled'));closeEditor();return true;
+  }catch(e){status.textContent=e.message||'Save failed';return false;}finally{toggle.disabled=false;sync();}
+ }
+ el('lan-settings').hidden=false;sync();
+ toggle.onchange=async()=>{const next=toggle.checked;sync();
+  if(next&&!enabled){const ok=await save(true,'');if(!ok){editor.hidden=false;el('lan-pin').focus();}}
+  else await save(next,'');
  };
+ el('lan-change').onclick=()=>{editor.hidden=false;el('lan-pin').focus();};
+ el('lan-cancel').onclick=closeEditor;
+ el('lan-save').onclick=async()=>{const pin=el('lan-pin').value;if(!/^\d{6}$/.test(pin)){status.textContent='Enter exactly 6 digits';return;}await save(enabled,pin);};
 }).catch(()=>{});
 function newerVersion(a,b){
  if(!/^v\d+\.\d+\.\d+$/.test(a)||!/^v\d+\.\d+\.\d+$/.test(b))return false;
