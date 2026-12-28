@@ -45,6 +45,17 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
         ("200 OK", "application/json", monitor.lock().unwrap().cache_list())
     } else if first == "GET /api/system HTTP/1.1" {
         ("200 OK", "application/json", monitor.lock().unwrap().system_usage())
+    } else if first == "GET /api/version HTTP/1.1" {
+        match std::fs::read_to_string("/data/adb/modules/taskrust/module.prop") {
+            Ok(props) => {
+                let value = |key: &str| props.lines().find_map(|l| l.strip_prefix(key));
+                match (value("version="), value("versionCode=").and_then(|v| v.parse::<u32>().ok())) {
+                    (Some(version), Some(code)) => ("200 OK", "application/json", format!("{{\"version\":{},\"versionCode\":{code}}}", quote(version))),
+                    _ => ("500 Internal Server Error", "text/plain", "Invalid module metadata".into()),
+                }
+            }
+            Err(_) => ("500 Internal Server Error", "text/plain", "Installed version unavailable".into()),
+        }
     } else if first == "GET /api/capabilities HTTP/1.1" {
         ("200 OK", "application/json", format!("{{\"cache\":{}}}", monitor::cache_supported()))
     } else if first == "GET /api/update/check HTTP/1.1" {
@@ -65,8 +76,8 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
         ("200 OK", "text/plain", std::fs::read_to_string("/data/adb/taskrust/update-status").unwrap_or_else(|_| "Idle".into()))
     } else if first.starts_with("POST /api/update/install?") && header("X-TaskRust") == Some("1") {
         let version = first.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/update/install?");
-        if !valid_version(version) {
-            ("400 Bad Request", "text/plain", "Invalid version".into())
+        if !is_newer_than_installed(version) {
+            ("400 Bad Request", "text/plain", "Version is invalid or not newer than installed".into())
         } else {
             let result = Command::new("sh").arg("/data/adb/modules/taskrust/web-update.sh")
                 .arg(version).spawn();
@@ -101,6 +112,18 @@ fn valid_version(s: &str) -> bool {
     })
 }
 
+fn version_parts(s: &str) -> Option<[u32; 3]> {
+    if !valid_version(s) { return None; }
+    let mut parts = s[1..].split('.').map(str::parse::<u32>);
+    Some([parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?])
+}
+
+fn is_newer_than_installed(candidate: &str) -> bool {
+    let installed = std::fs::read_to_string("/data/adb/modules/taskrust/module.prop").ok()
+        .and_then(|p| p.lines().find_map(|l| l.strip_prefix("version=").and_then(version_parts)));
+    matches!((version_parts(candidate), installed), (Some(a), Some(b)) if a > b)
+}
+
 pub fn serve() -> std::io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:8767")?;
     let monitor = Arc::new(Mutex::new(Monitor::default()));
@@ -112,5 +135,9 @@ pub fn serve() -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test] fn compares_version_components() {
+        assert!(super::version_parts("v0.1.10") > super::version_parts("v0.1.9"));
+        assert!(super::version_parts("v0.1.bad").is_none());
+    }
     #[test] fn escapes_json() { assert_eq!(super::quote("a\"\n"), "\"a\\\"\\u000a\""); }
 }

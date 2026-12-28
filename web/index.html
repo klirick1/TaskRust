@@ -10,10 +10,10 @@
   <span class="rounded-lg bg-panel px-3 py-2" id="cpu-total">CPU —</span>
  </div>
 </header>
-<nav class="my-4 flex gap-2" aria-label="Dashboard tabs">
- <button id="process-tab" class="rounded-lg px-4 py-2" aria-pressed="true">Process</button>
- <button id="cache-tab" class="rounded-lg px-4 py-2" aria-pressed="false">Cache</button>
- <button id="about-tab" class="rounded-lg px-4 py-2" aria-pressed="false">About</button>
+<nav class="my-4 flex gap-2 border-b border-line" aria-label="Dashboard tabs">
+ <button id="process-tab" class="border-b-2 border-blue-500 px-3 py-2 text-sm font-semibold text-blue-300" aria-pressed="true">Process</button>
+ <button id="cache-tab" class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">Cache</button>
+ <button id="about-tab" class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">About</button>
 </nav>
 <section id="monitor-panel">
 <input class="my-3 w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
@@ -21,18 +21,27 @@
 </section>
 <section id="about-panel" hidden class="my-4 rounded-xl bg-panel p-3">
  <h2 class="mb-3 text-lg font-semibold">About TaskRust</h2>
+ <p class="mb-3 text-sm text-slate-400" id="installed-version">Installed version —</p>
  <h2 class="font-semibold">Updates</h2>
  <button class="rounded-lg bg-slate-700 px-3 py-2" id="check">Check for update</button>
  <button class="rounded-lg bg-slate-700 px-3 py-2 disabled:opacity-45" id="install" disabled>Install update</button>
  <p class="text-slate-400" id="update-status" role="status"></p>
 </section>
 <script>
-let latest='';
+let latest='', installed='';
+function newerVersion(a,b){
+ if(!/^v\d+\.\d+\.\d+$/.test(a)||!/^v\d+\.\d+\.\d+$/.test(b))return false;
+ const x=a.slice(1).split('.').map(Number), y=b.slice(1).split('.').map(Number);
+ for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return false;
+}
+fetch('/api/version').then(r=>{if(!r.ok)throw Error();return r.json()}).then(v=>{
+ installed=v.version;document.getElementById('installed-version').textContent='Installed version '+installed;
+}).catch(()=>{document.getElementById('installed-version').textContent='Installed version unavailable'});
 byIdLater();
 function byIdLater(){
  const check=document.getElementById('check'), install=document.getElementById('install'), status=document.getElementById('update-status');
- check.onclick=async()=>{status.textContent='Checking GitHub';try{const r=await fetch('/api/update/check');if(!r.ok)throw Error(await r.text());latest=await r.text();status.textContent='Latest '+latest;install.disabled=false}catch(e){status.textContent=String(e);install.disabled=true}};
- install.onclick=async()=>{if(!latest||!confirm('Install '+latest+'?'))return;install.disabled=true;try{const r=await fetch('/api/update/install?'+latest,{method:'POST',headers:{'X-TaskRust':'1'}});status.textContent=await r.text();if(!r.ok)return;const timer=setInterval(async()=>{try{const s=await fetch('/api/update/status');status.textContent=await s.text();if(status.textContent.includes('activated')){clearInterval(timer);location.reload()}}catch(e){}},2000);setTimeout(()=>clearInterval(timer),180000)}catch(e){status.textContent=String(e)}};
+ check.onclick=async()=>{status.textContent='Checking GitHub';install.disabled=true;try{const r=await fetch('/api/update/check');if(!r.ok)throw Error(await r.text());latest=(await r.text()).trim();if(!installed){status.textContent='Latest '+latest+' · Installed version unavailable';return;}const available=newerVersion(latest,installed);status.textContent=available?'Update available '+latest:'Up to date · Latest '+latest;install.disabled=!available;}catch(e){status.textContent=String(e);install.disabled=true}};
+ install.onclick=async()=>{if(!newerVersion(latest,installed)||!confirm('Install '+latest+'?'))return;install.disabled=true;try{const r=await fetch('/api/update/install?'+latest,{method:'POST',headers:{'X-TaskRust':'1'}});status.textContent=await r.text();if(!r.ok)return;const timer=setInterval(async()=>{try{const s=await fetch('/api/update/status');status.textContent=await s.text();if(status.textContent.includes('activated')){clearInterval(timer);location.reload()}}catch(e){}},2000);setTimeout(()=>clearInterval(timer),180000)}catch(e){status.textContent=String(e)}};
 }
 let rows=[], cacheRows=[], cache=false, busy=false, tab='process', cacheBusy=false, cacheLoaded=0;
 const sorts={process:{key:'rss',desc:true},cache:{key:'cache',desc:true}};
@@ -117,7 +126,7 @@ async function refreshCache(){if(cacheBusy)return;cacheBusy=true;try{
  const res=await fetch('/api/cache');if(!res.ok)throw Error(res.status);cacheRows=await res.json();cacheLoaded=Date.now();
 }catch(e){byId('message').textContent='Cache unavailable: '+e}finally{cacheBusy=false;if(tab==='cache')renderCache();}}
 function selectTab(next){tab=next;byId('message').textContent='';
- for(const t of ['process','cache','about']){const b=byId(t+'-tab');b.setAttribute('aria-pressed',String(t===tab));b.className='rounded-lg px-4 py-2 '+(t===tab?'bg-blue-600':'bg-panel');}
+ for(const t of ['process','cache','about']){const b=byId(t+'-tab');b.setAttribute('aria-pressed',String(t===tab));b.className='border-b-2 px-3 py-2 text-sm '+(t===tab?'border-blue-500 font-semibold text-blue-300':'border-transparent text-slate-400 hover:text-slate-200');}
  byId('monitor-panel').hidden=tab==='about';byId('about-panel').hidden=tab!=='about';
  if(tab==='about')return;
  byId('search').placeholder=tab==='process'?'Search process or package':'Search app or package';byId('search').value='';render();
