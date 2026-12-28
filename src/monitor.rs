@@ -15,6 +15,10 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    pub fn invalidate_cache(&mut self) {
+        self.cache_sizes.clear();
+    }
+
     pub fn system_usage(&mut self) -> String {
         let mem = fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
             let value = |key: &str| s.lines().find_map(|line|
@@ -77,6 +81,25 @@ fn stat(text: &str) -> Option<(u64, u64)> {
 }
 
 impl Monitor {
+    pub fn cache_list(&mut self) -> String {
+        // Include installed user apps even when no process is running.
+        self.apps = user_apps();
+        if self.cache_sampled.map_or(true, |t| t.elapsed().as_secs() >= 60) {
+            self.cache_sizes.clear();
+            self.cache_sampled = Some(Instant::now());
+        }
+        let mut items = Vec::new();
+        for package in &self.apps {
+            let size = *self.cache_sizes.entry(package.clone()).or_insert_with(||
+                cache_bytes(&std::path::Path::new("/data/user/0").join(package).join("cache")));
+            let Some(size) = size.filter(|n| *n > 0) else { continue };
+            let label = self.labels.get(package).unwrap_or(package);
+            let icon = self.icons.get(package).map_or_else(|| "null".into(), |v| crate::web::quote(v));
+            items.push(format!("{{\"package\":{},\"label\":{},\"icon\":{icon},\"cache\":{size}}}", crate::web::quote(package), crate::web::quote(label)));
+        }
+        format!("[{}]", items.join(","))
+    }
+
     pub fn snapshot(&mut self) -> String {
         let now = Instant::now();
         if self.app_sampled.map_or(true, |t| t.elapsed().as_secs() >= 30) {
@@ -140,10 +163,7 @@ impl Monitor {
             let user_app = self.apps.contains(package);
             let label = self.labels.get(package).map(String::as_str).unwrap_or(name);
             let icon = self.icons.get(package).map_or_else(|| "null".into(), |v| crate::web::quote(v));
-            let cache = if user_app {
-                *self.cache_sizes.entry(package.to_owned()).or_insert_with(||
-                    cache_bytes(&std::path::Path::new("/data/user/0").join(package).join("cache")))
-            } else { None };
+            let cache = self.cache_sizes.get(package).copied().flatten();
             let cache = cache.map_or_else(|| "null".into(), |v| v.to_string());
             format!("{{\"name\":{},\"label\":{},\"icon\":{icon},\"rss\":{rss},\"cpu\":{cpu:.1},\"pid\":{pid},\"user_app\":{user_app},\"cache\":{cache}}}", crate::web::quote(name), crate::web::quote(label))
         }).collect::<Vec<_>>().join(",");

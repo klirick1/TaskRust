@@ -41,6 +41,8 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
         ("200 OK", "text/css; charset=utf-8", include_str!("../assets/dashboard.css").into())
     } else if first == "GET /api/processes HTTP/1.1" {
         ("200 OK", "application/json", monitor.lock().unwrap().snapshot())
+    } else if first == "GET /api/cache HTTP/1.1" {
+        ("200 OK", "application/json", monitor.lock().unwrap().cache_list())
     } else if first == "GET /api/system HTTP/1.1" {
         ("200 OK", "application/json", monitor.lock().unwrap().system_usage())
     } else if first == "GET /api/capabilities HTTP/1.1" {
@@ -83,7 +85,10 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
             }
         }
         match monitor::action(action, package) {
-            Ok(()) => ("200 OK", "text/plain", "Success".into()),
+            Ok(()) => {
+                if action == "cache" { monitor.lock().unwrap().invalidate_cache(); }
+                ("200 OK", "text/plain", "Success".into())
+            }
             Err(e) => ("400 Bad Request", "text/plain", e),
         }
     } else { ("404 Not Found", "text/plain", "Not found".into()) };
