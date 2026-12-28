@@ -132,7 +132,23 @@ deviceEl('caches').onclick=deviceRun(async()=>{if(!selectedDevice)return;const d
  for(const r of data.sort((a,b)=>b.cache-a.cache)){const row=document.createElement('div');row.className='flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-800 p-2 text-sm';
   const name=document.createElement('span');name.textContent=r.package+' · '+(r.cache/1048576).toFixed(1)+' MiB';
   const clear=document.createElement('button');clear.className='rounded-lg bg-slate-700 px-3 py-2';clear.textContent='Clear Cache';
-  clear.onclick=deviceRun(async()=>{if(!confirm('Clear cache for '+r.package+' on '+selectedDevice+'?'))return;await deviceCall('cache',selectedDevice,'',r.package);row.remove();});
+  clear.onclick=async()=>{
+   const address=selectedDevice;if(!address||!confirm('Clear cache for '+r.package+' on '+address+'?'))return;
+   clear.disabled=true;clear.textContent='Clearing…';
+   try{
+    const id=(await deviceCall('cache',address,'',r.package)).trim();
+    if(!/^\d+$/.test(id))throw Error('Invalid job response');
+    while(true){
+     await new Promise(resolve=>setTimeout(resolve,1500));
+     const res=await fetch('/api/device-job?'+id,{cache:'no-store'});
+     if(!res.ok)throw Error('Job status unavailable; refresh cache list to verify');
+     const state=await res.text();
+     if(state==='Clearing')continue;
+     if(state==='Completed'){row.remove();deviceEl('status').textContent=r.package+' · Completed';break;}
+     throw Error(state);
+    }
+   }catch(e){clear.textContent='Clear Cache';clear.disabled=false;deviceEl('status').textContent=e.message;}
+  };
   row.append(name,clear);results.append(row);
  }
 });

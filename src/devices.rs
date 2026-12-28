@@ -1,9 +1,44 @@
 use std::{process::{Command, Stdio}, time::{Duration, Instant}, sync::atomic::{AtomicU64, Ordering}};
+use std::{collections::HashMap, sync::{Mutex, OnceLock}};
+
+static JOBS: OnceLock<Mutex<HashMap<u64, (String, String)>>> = OnceLock::new();
+static JOB_ID: AtomicU64 = AtomicU64::new(1);
+fn jobs() -> &'static Mutex<HashMap<u64, (String, String)>> { JOBS.get_or_init(Default::default) }
+
+pub fn start_cache(address: &str, package: &str) -> Result<u64, String> {
+    if !endpoint(address) || !crate::monitor::package_valid(package) { return Err("Invalid device or package".into()); }
+    let key = format!("{address}/{package}");
+    let id = JOB_ID.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut jobs = jobs().lock().unwrap();
+        if jobs.values().any(|(k, state)| k == &key && state == "Clearing") {
+            return Err("Cache clearing already running".into());
+        }
+        if jobs.len() >= 128 { jobs.retain(|_, (_, state)| state == "Clearing"); }
+        if jobs.len() >= 128 { return Err("Too many jobs".into()); }
+        jobs.insert(id, (key.clone(), "Clearing".into()));
+    }
+    let address = address.to_owned(); let package = package.to_owned();
+    std::thread::spawn(move || {
+        let result = manage("cache", &address, &package);
+        let state = match result { Ok(_) => "Completed".into(), Err(e) => format!("Failed: {e}") };
+        jobs().lock().unwrap().insert(id, (key, state));
+    });
+    Ok(id)
+}
+
+pub fn job_status(id: u64) -> Option<String> {
+    jobs().lock().unwrap().get(&id).map(|(_, state)| state.clone())
+}
 
 const ADB: &str = "/data/adb/modules/taskrust/bin/adb";
 const HOME: &str = "/data/adb/taskrust/adb";
 
 fn run(args: &[&str]) -> Result<String, String> {
+    run_with_timeout(args, Duration::from_secs(20))
+}
+
+fn run_with_timeout(args: &[&str], timeout: Duration) -> Result<String, String> {
     std::fs::create_dir_all(HOME).map_err(|e| e.to_string())?;
     // An ADB server may inherit stdout/stderr. Pipes would remain open after
     // the client exits, blocking output() indefinitely. Use private files.
@@ -22,7 +57,7 @@ fn run(args: &[&str]) -> Result<String, String> {
         let start = Instant::now();
         let status = loop {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { break status; }
-            if start.elapsed() >= Duration::from_secs(20) {
+            if start.elapsed() >= timeout {
                 let _ = child.kill(); let _ = child.wait();
                 return Err("ADB command timed out".into());
             }
@@ -85,7 +120,11 @@ pub fn manage(action: &str, address: &str, package: &str) -> Result<String, Stri
         "cache" => vec!["-s", address, "shell", "cmd", "package", "clear", "--user", "0", "--cache-only", package],
         _ => return Err("Invalid action".into()),
     };
-    let out = run(&args)?;
+    let out = if action == "cache" {
+        run_with_timeout(&args, Duration::from_secs(120)).map_err(|e| {
+            if e == "ADB command timed out" { "ADB timed out; cache result unknown".into() } else { e }
+        })?
+    } else { run(&args)? };
     if action == "cache" && !out.contains("Success") { return Err(out); }
     Ok(out)
 }

@@ -54,6 +54,12 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
         }
     } else if !authorized {
         ("401 Unauthorized", "text/plain", "Login required".into())
+    } else if local && first.starts_with("GET /api/device-job?") {
+        let id = first.split_whitespace().nth(1).and_then(|s| s.strip_prefix("/api/device-job?")).and_then(|s| s.parse::<u64>().ok());
+        match id.and_then(crate::devices::job_status) {
+            Some(state) => ("200 OK", "text/plain", state),
+            None => ("404 Not Found", "text/plain", "Job not found".into()),
+        }
     } else if local && first.starts_with("GET /api/devices?") {
         let query = first.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/devices?");
         let mut action = ""; let mut address = "";
@@ -77,7 +83,9 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
                 match k { "action" => action = v, "address" => address = v, "package" => package = v, _ => {} }
             }
         }
-        let result = if matches!(action, "stop" | "cache") {
+        let result = if action == "cache" {
+            crate::devices::start_cache(address, package).map(|id| id.to_string())
+        } else if action == "stop" {
             crate::devices::manage(action, address, package)
         } else { crate::devices::request(action, address, header("X-TaskRust-Pin").unwrap_or_default()) };
         match result { Ok(body) => ("200 OK", "text/plain", body), Err(e) => ("400 Bad Request", "text/plain", e) }
