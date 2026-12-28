@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TaskRust Login</title><link rel="stylesheet" href="/dashboard.css">
+<body class="mx-auto max-w-md bg-canvas p-4 font-sans text-slate-200">
+<main class="mt-8 rounded-xl bg-panel p-4"><h1 class="text-2xl font-bold">TaskRust Login</h1>
+<label class="mt-4 block text-slate-400" for="pin">Enter 6-digit PIN</label>
+<input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" class="mt-2 w-full rounded-lg border border-line bg-panel p-3 text-lg">
+<p id="status" role="status" class="mt-2 text-slate-400"></p></main>
+<script>
+const pin=document.getElementById('pin'), status=document.getElementById('status');let busy=false;
+pin.oninput=async()=>{pin.value=pin.value.replace(/\D/g,'').slice(0,6);if(pin.value.length!==6||busy)return;
+ busy=true;pin.disabled=true;status.textContent='Verifying';try{const r=await fetch('/api/login',{method:'POST',headers:{'X-TaskRust-Pin':pin.value}});
+ if(r.ok){location.replace('/');return;}status.textContent=await r.text();}catch(e){status.textContent='Connection failed';}
+ finally{pin.value='';pin.disabled=false;busy=false;pin.focus();}};
+</script></body></html>

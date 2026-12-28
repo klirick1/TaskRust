@@ -1,4 +1,5 @@
 mod monitor;
+mod lan;
 mod web;
 
 fn main() {

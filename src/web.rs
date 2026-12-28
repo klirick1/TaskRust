@@ -1,5 +1,6 @@
 use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, process::Command, sync::{Arc, Mutex}, time::Duration};
 use crate::monitor::{self, Monitor};
+use crate::lan::Lan;
 
 pub fn quote(s: &str) -> String {
     let mut out = String::from("\"");
@@ -15,7 +16,7 @@ pub fn quote(s: &str) -> String {
     out
 }
 
-fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Result<()> {
+fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<Lan>>) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut buf = [0u8; 8192];
     let mut n = 0;
@@ -31,14 +32,43 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
     let headers: Vec<_> = lines.take_while(|l| !l.is_empty()).collect();
     let header = |name: &str| headers.iter().filter_map(|l| l.split_once(':'))
         .find(|(k,_)| k.eq_ignore_ascii_case(name)).map(|(_,v)| v.trim());
-    let host_ok = header("Host") == Some("127.0.0.1:8767") || header("Host") == Some("localhost:8767");
-    let origin_ok = header("Origin").map_or(true, |o| o == "http://127.0.0.1:8767" || o == "http://localhost:8767");
+    let peer = stream.peer_addr()?;
+    let local = peer.ip().is_loopback();
+    let address = format!("{}:8767", stream.local_addr()?.ip());
+    let host = header("Host").unwrap_or_default();
+    let host_ok = if local { host == "127.0.0.1:8767" || host == "localhost:8767" }
+        else { host == address && lan.lock().unwrap().enabled };
+    let origin_ok = header("Origin").map_or(true, |o| o == format!("http://{host}"));
+    let authorized = local || lan.lock().unwrap().authorized(header("Cookie").unwrap_or_default());
+    let mut cookie = None;
     let (status, mime, body) = if !host_ok || !origin_ok {
         ("403 Forbidden", "text/plain", "Forbidden".into())
-    } else if first == "GET / HTTP/1.1" {
-        ("200 OK", "text/html; charset=utf-8", include_str!("../web/index.html").into())
     } else if first == "GET /dashboard.css HTTP/1.1" {
         ("200 OK", "text/css; charset=utf-8", include_str!("../assets/dashboard.css").into())
+    } else if !authorized && first == "GET / HTTP/1.1" {
+        ("200 OK", "text/html; charset=utf-8", include_str!("../web/login.html").into())
+    } else if !local && first == "POST /api/login HTTP/1.1" {
+        match lan.lock().unwrap().login(peer.ip(), header("X-TaskRust-Pin").unwrap_or_default()) {
+            Ok(token) => { cookie = Some(format!("taskrust_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600")); ("200 OK", "text/plain", "Authenticated".into()) }
+            Err(e) => ("403 Forbidden", "text/plain", e.into()),
+        }
+    } else if !authorized {
+        ("401 Unauthorized", "text/plain", "Login required".into())
+    } else if local && first == "GET /api/lan HTTP/1.1" {
+        ("200 OK", "application/json", format!("{{\"enabled\":{}}}", lan.lock().unwrap().enabled))
+    } else if local && first.starts_with("POST /api/lan?") && header("X-TaskRust") == Some("1") {
+        let query = first.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/lan?");
+        let mut enabled = None;
+        let pin = header("X-TaskRust-Pin").unwrap_or_default();
+        for pair in query.split('&') { if let Some((k,v)) = pair.split_once('=') { if k == "enabled" { enabled = match v { "1" => Some(true), "0" => Some(false), _ => None }; } } }
+        match enabled.ok_or_else(|| "Invalid enabled setting".to_owned()).and_then(|v| lan.lock().unwrap().configure(v, pin)) {
+            Ok(()) => ("200 OK", "text/plain", "LAN settings saved".into()),
+            Err(e) => ("400 Bad Request", "text/plain", e),
+        }
+    } else if !local && (first.starts_with("POST /api/update/") || first.starts_with("POST /api/lan") || first.starts_with("GET /api/lan")) {
+        ("403 Forbidden", "text/plain", "Local access required".into())
+    } else if first == "GET / HTTP/1.1" {
+        ("200 OK", "text/html; charset=utf-8", include_str!("../web/index.html").into())
     } else if first == "GET /api/processes HTTP/1.1" {
         ("200 OK", "application/json", monitor.lock().unwrap().snapshot())
     } else if first == "GET /api/cache HTTP/1.1" {
@@ -57,7 +87,7 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
             Err(_) => ("500 Internal Server Error", "text/plain", "Installed version unavailable".into()),
         }
     } else if first == "GET /api/capabilities HTTP/1.1" {
-        ("200 OK", "application/json", format!("{{\"cache\":{}}}", monitor::cache_supported()))
+        ("200 OK", "application/json", format!("{{\"cache\":{},\"local\":{local}}}", monitor::cache_supported()))
     } else if first == "GET /api/update/check HTTP/1.1" {
         let result = Command::new("curl").args(["--fail", "--location", "--silent", "--proto", "=https",
             "--proto-redir", "=https", "--max-time", "15",
@@ -103,7 +133,8 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>) -> std::io::Resul
             Err(e) => ("400 Bad Request", "text/plain", e),
         }
     } else { ("404 Not Found", "text/plain", "Not found".into()) };
-    write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{body}", body.len())
+    let cookie_header = cookie.map_or_else(String::new, |c| format!("Set-Cookie: {c}\r\n"));
+    write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n{cookie_header}Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 
 fn valid_version(s: &str) -> bool {
@@ -125,10 +156,11 @@ fn is_newer_than_installed(candidate: &str) -> bool {
 }
 
 pub fn serve() -> std::io::Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:8767")?;
+    let listener = TcpListener::bind("0.0.0.0:8767")?;
     let monitor = Arc::new(Mutex::new(Monitor::default()));
+    let lan = Arc::new(Mutex::new(Lan::load()));
     for stream in listener.incoming().flatten() {
-        let _ = handle(stream, Arc::clone(&monitor));
+        let _ = handle(stream, Arc::clone(&monitor), Arc::clone(&lan));
     }
     Ok(())
 }

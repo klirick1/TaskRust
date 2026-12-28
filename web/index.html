@@ -10,18 +10,27 @@
   <span class="rounded-lg bg-panel px-3 py-2" id="cpu-total">CPU —</span>
  </div>
 </header>
-<nav class="my-4 flex gap-2 border-b border-line" aria-label="Dashboard tabs">
+<nav class="mt-4 mb-1 flex gap-2 border-b border-line" aria-label="Dashboard tabs">
  <button id="process-tab" class="border-b-2 border-blue-500 px-3 py-2 text-sm font-semibold text-blue-300" aria-pressed="true">Process</button>
  <button id="cache-tab" class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">Cache</button>
  <button id="about-tab" class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">About</button>
 </nav>
 <section id="monitor-panel">
-<input class="my-3 w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
+<input class="mt-1 mb-3 w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
 <p class="my-2 text-blue-300" id="message" role="status"></p><main class="space-y-2" id="list"></main>
 </section>
 <section id="about-panel" hidden class="my-4 rounded-xl bg-panel p-3">
  <h2 class="mb-3 text-lg font-semibold">About TaskRust</h2>
  <p class="mb-3 text-sm text-slate-400" id="installed-version">Installed version —</p>
+ <section id="lan-settings" hidden class="mb-4 space-y-2">
+  <h2 class="font-semibold">LAN Access</h2>
+  <label class="block text-sm text-slate-400" for="lan-pin">Static PIN · 6 digits</label>
+  <input id="lan-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Leave blank to keep PIN" class="w-full rounded-lg border border-line bg-panel p-2">
+  <label class="flex items-center gap-2"><input id="lan-enabled" type="checkbox"> Enable LAN access</label>
+  <button id="lan-save" class="rounded-lg bg-slate-700 px-3 py-2">Save LAN settings</button>
+  <p id="lan-status" class="text-sm text-slate-400" role="status"></p>
+  <p class="text-xs text-slate-400">Use a trusted network. HTTP does not encrypt the PIN.</p>
+ </section>
  <h2 class="font-semibold">Updates</h2>
  <button class="rounded-lg bg-slate-700 px-3 py-2" id="check">Check for update</button>
  <button class="rounded-lg bg-slate-700 px-3 py-2 disabled:opacity-45" id="install" disabled>Install update</button>
@@ -29,6 +38,18 @@
 </section>
 <script>
 let latest='', installed='';
+fetch('/api/capabilities').then(r=>r.json()).then(async c=>{
+ if(!c.local){document.getElementById('install').hidden=true;return;}
+ const r=await fetch('/api/lan');if(!r.ok)return;const l=await r.json();
+ document.getElementById('lan-settings').hidden=false;document.getElementById('lan-enabled').checked=l.enabled;
+ document.getElementById('lan-save').onclick=async()=>{
+  const pin=document.getElementById('lan-pin').value, enabled=document.getElementById('lan-enabled').checked, status=document.getElementById('lan-status');
+  if(pin&&!/^\d{6}$/.test(pin)){status.textContent='Enter exactly 6 digits';return;}
+  try{const res=await fetch('/api/lan?enabled='+(enabled?'1':'0'),{method:'POST',headers:{'X-TaskRust':'1','X-TaskRust-Pin':pin}});
+   status.textContent=await res.text();if(res.ok)document.getElementById('lan-pin').value='';
+  }catch(e){status.textContent='Save failed';}
+ };
+}).catch(()=>{});
 function newerVersion(a,b){
  if(!/^v\d+\.\d+\.\d+$/.test(a)||!/^v\d+\.\d+\.\d+$/.test(b))return false;
  const x=a.slice(1).split('.').map(Number), y=b.slice(1).split('.').map(Number);
