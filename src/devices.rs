@@ -1,14 +1,42 @@
-use std::process::Command;
+use std::{process::{Command, Stdio}, time::{Duration, Instant}, sync::atomic::{AtomicU64, Ordering}};
 
 const ADB: &str = "/data/adb/modules/taskrust/bin/adb";
 const HOME: &str = "/data/adb/taskrust/adb";
 
 fn run(args: &[&str]) -> Result<String, String> {
     std::fs::create_dir_all(HOME).map_err(|e| e.to_string())?;
-    let output = Command::new(ADB).env("HOME", HOME).env("TMPDIR", HOME)
-        .args(["-P", "15037"]).args(args).output().map_err(|e| e.to_string())?;
-    if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()); }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    // An ADB server may inherit stdout/stderr. Pipes would remain open after
+    // the client exits, blocking output() indefinitely. Use private files.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let stdout = format!("{HOME}/out-{}-{id}", std::process::id());
+    let stderr = format!("{HOME}/err-{}-{id}", std::process::id());
+    use std::os::unix::fs::OpenOptionsExt;
+    let create = |path: &str| std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
+    let result = (|| -> Result<String, String> {
+        let out = create(&stdout).map_err(|e| e.to_string())?;
+        let err = create(&stderr).map_err(|e| e.to_string())?;
+        let mut child = Command::new(ADB).env("HOME", HOME).env("TMPDIR", HOME)
+            .args(["-P", "15037"]).args(args).stdin(Stdio::null())
+            .stdout(out).stderr(err).spawn().map_err(|e| e.to_string())?;
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { break status; }
+            if start.elapsed() >= Duration::from_secs(20) {
+                let _ = child.kill(); let _ = child.wait();
+                return Err("ADB command timed out".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let output = std::fs::read_to_string(&stdout).map_err(|e| e.to_string())?;
+        if !status.success() {
+            let error = std::fs::read_to_string(&stderr).unwrap_or_default();
+            return Err(if error.trim().is_empty() { "ADB command failed".into() } else { error.trim().into() });
+        }
+        Ok(output)
+    })();
+    let _ = std::fs::remove_file(stdout); let _ = std::fs::remove_file(stderr);
+    result
 }
 
 fn endpoint(s: &str) -> bool {
