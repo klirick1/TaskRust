@@ -54,6 +54,35 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
         }
     } else if !authorized {
         ("401 Unauthorized", "text/plain", "Login required".into())
+    } else if local && first.starts_with("GET /api/devices?") {
+        let query = first.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/devices?");
+        let mut action = ""; let mut address = "";
+        for pair in query.split('&') {
+            if let Some((k,v)) = pair.split_once('=') {
+                match k { "action" => action = v, "address" => address = v, _ => {} }
+            }
+        }
+        let result = if matches!(action, "list" | "info" | "processes" | "caches") {
+            crate::devices::request(action, address, "")
+        } else { Err("Invalid read action".into()) };
+        match result {
+            Ok(body) => ("200 OK", if matches!(action, "info" | "caches") { "application/json" } else { "text/plain" }, body),
+            Err(e) => ("400 Bad Request", "text/plain", e),
+        }
+    } else if local && first.starts_with("POST /api/devices?") && header("X-TaskRust") == Some("1") {
+        let query = first.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/devices?");
+        let mut action = ""; let mut address = ""; let mut package = "";
+        for pair in query.split('&') {
+            if let Some((k,v)) = pair.split_once('=') {
+                match k { "action" => action = v, "address" => address = v, "package" => package = v, _ => {} }
+            }
+        }
+        let result = if matches!(action, "stop" | "cache") {
+            crate::devices::manage(action, address, package)
+        } else { crate::devices::request(action, address, header("X-TaskRust-Pin").unwrap_or_default()) };
+        match result { Ok(body) => ("200 OK", "text/plain", body), Err(e) => ("400 Bad Request", "text/plain", e) }
+    } else if first.contains("/api/devices") && !local {
+        ("403 Forbidden", "text/plain", "Local access required".into())
     } else if local && first == "GET /api/lan HTTP/1.1" {
         ("200 OK", "application/json", format!("{{\"enabled\":{}}}", lan.lock().unwrap().enabled))
     } else if local && first.starts_with("POST /api/lan?") && header("X-TaskRust") == Some("1") {

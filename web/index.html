@@ -14,7 +14,37 @@
  <button id="process-tab" class="border-b-2 border-blue-500 px-3 py-2 text-sm font-semibold text-blue-300" aria-pressed="true">Process</button>
  <button id="cache-tab" class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">Cache</button>
  <button id="about-tab" class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">About</button>
+ <button id="devices-tab" hidden class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">Devices</button>
 </nav>
+<section id="devices-panel" hidden class="my-4 space-y-3">
+ <article class="space-y-2 rounded-xl bg-panel p-3">
+ <h2 class="text-lg font-semibold">Wireless ADB</h2>
+ <label class="block text-sm text-slate-400" for="device-address">IP address and port</label>
+ <input id="device-address" placeholder="192.168.1.10:12345" class="w-full rounded-lg border border-line bg-canvas p-2">
+ <label class="block text-sm text-slate-400" for="device-pin">Pairing code</label>
+ <input id="device-pin" type="password" inputmode="numeric" maxlength="6" class="w-full rounded-lg border border-line bg-canvas p-2">
+ <div class="flex flex-wrap gap-2">
+ <button id="device-pair" class="rounded-lg bg-slate-700 px-3 py-2">Pair</button>
+ <button id="device-connect" class="rounded-lg bg-blue-600 px-3 py-2">Connect</button>
+ <button id="device-refresh" class="rounded-lg bg-slate-700 px-3 py-2">Refresh devices</button>
+ </div>
+ <p id="device-status" class="text-sm text-slate-400" role="status"></p>
+ </article>
+ <article class="space-y-2 rounded-xl bg-panel p-3">
+ <h2 class="text-lg font-semibold">Connected devices</h2>
+ <div id="device-list" class="space-y-2"></div>
+ </article>
+ <article id="device-detail" hidden class="space-y-2 rounded-xl bg-panel p-3">
+ <h2 id="device-model" class="text-lg font-semibold"></h2>
+ <p id="device-memory" class="text-sm text-slate-400"></p>
+ <div class="flex gap-2">
+ <button id="device-processes" class="rounded-lg bg-slate-700 px-3 py-2">Processes</button>
+ <button id="device-caches" class="rounded-lg bg-slate-700 px-3 py-2">Cache</button>
+ <button id="device-disconnect" class="rounded-lg bg-slate-700 px-3 py-2">Disconnect</button>
+ </div>
+ <div id="device-results" class="space-y-2"></div>
+ </article>
+</section>
 <section id="monitor-panel">
 <input class="mt-1 mb-3 w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
 <p class="my-2 text-blue-300" id="message" role="status"></p><main class="space-y-2" id="list"></main>
@@ -56,8 +86,59 @@
 </section>
 <script>
 let latest='', installed='';
+let selectedDevice='';
+async function deviceCall(action,address='',pin='',pkg=''){
+ const res=await fetch('/api/devices?action='+action+'&address='+encodeURIComponent(address).replace(/%3A/gi,':')+'&package='+encodeURIComponent(pkg),{
+  method:['pair','connect','disconnect','stop','cache'].includes(action)?'POST':'GET',
+  headers:{'X-TaskRust':'1','X-TaskRust-Pin':pin}
+ });
+ if(!res.ok)throw Error(await res.text());
+ return ['info','caches'].includes(action)?res.json():res.text();
+}
+const deviceEl=id=>document.getElementById('device-'+id);
+async function deviceList(){
+ const list=deviceEl('list');list.replaceChildren();
+ const data=await deviceCall('list');
+ const devices=data.split('\n').map(l=>l.match(/^(\d+\.\d+\.\d+\.\d+:\d+)\s+device\b/)?.[1]).filter(Boolean);
+ if(!devices.length){list.textContent='No connected devices';return;}
+ for(const address of devices){const b=document.createElement('button');b.className='block rounded-lg bg-slate-700 px-3 py-2';b.textContent=address;
+  b.onclick=async()=>{try{const info=await deviceCall('info',address);selectedDevice=address;deviceEl('model').textContent=info.model;
+   deviceEl('memory').textContent='RAM '+((info.total_kib-info.available_kib)/1048576).toFixed(1)+' / '+(info.total_kib/1048576).toFixed(1)+' GiB';
+   deviceEl('detail').hidden=false;deviceEl('results').replaceChildren();
+  }catch(e){deviceEl('status').textContent=e.message;}};list.append(b);
+ }
+}
+function deviceRun(fn){return async()=>{try{deviceEl('status').textContent='Working…';await fn();if(deviceEl('status').textContent==='Working…')deviceEl('status').textContent='Done';}catch(e){deviceEl('status').textContent=e.message;}}}
+for(const action of ['pair','connect'])deviceEl(action).onclick=deviceRun(async()=>{
+ const address=deviceEl('address').value.trim(), pin=deviceEl('pin').value;
+ const result=await deviceCall(action,address,pin);deviceEl('pin').value='';deviceEl('status').textContent=result.trim();await deviceList();
+});
+deviceEl('refresh').onclick=deviceRun(deviceList);
+deviceEl('disconnect').onclick=deviceRun(async()=>{if(!selectedDevice)return;await deviceCall('disconnect',selectedDevice);selectedDevice='';deviceEl('detail').hidden=true;await deviceList();});
+deviceEl('processes').onclick=deviceRun(async()=>{if(!selectedDevice)return;const result=await deviceCall('processes',selectedDevice);
+ const results=deviceEl('results');results.replaceChildren();
+ const rows=result.split('\n').slice(1).map(l=>l.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean)
+  .sort((a,b)=>Number(b[2])-Number(a[2]));
+ for(const [,pid,rss,name] of rows){const row=document.createElement('div');row.className='space-y-2 rounded-lg bg-slate-800 p-2 text-sm';
+  const label=document.createElement('p');label.className='break-words';label.textContent=name+' · PID '+pid+' · '+(Number(rss)/1024).toFixed(1)+' MiB';row.append(label);
+  const pkg=name.split(':')[0];if(/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)){
+   const stop=document.createElement('button');stop.className='rounded-lg bg-slate-700 px-3 py-2';stop.textContent='Force Stop';
+   stop.onclick=deviceRun(async()=>{if(confirm('Force stop '+pkg+' on '+selectedDevice+'?'))await deviceCall('stop',selectedDevice,'',pkg);});row.append(stop);
+  }results.append(row);
+ }
+});
+deviceEl('caches').onclick=deviceRun(async()=>{if(!selectedDevice)return;const data=await deviceCall('caches',selectedDevice);
+ const results=deviceEl('results');results.replaceChildren();
+ for(const r of data.sort((a,b)=>b.cache-a.cache)){const row=document.createElement('div');row.className='flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-800 p-2 text-sm';
+  const name=document.createElement('span');name.textContent=r.package+' · '+(r.cache/1048576).toFixed(1)+' MiB';
+  const clear=document.createElement('button');clear.className='rounded-lg bg-slate-700 px-3 py-2';clear.textContent='Clear Cache';
+  clear.onclick=deviceRun(async()=>{if(!confirm('Clear cache for '+r.package+' on '+selectedDevice+'?'))return;await deviceCall('cache',selectedDevice,'',r.package);row.remove();});
+  row.append(name,clear);results.append(row);
+ }
+});
 fetch('/api/capabilities').then(r=>r.json()).then(async c=>{
  if(!c.local){document.getElementById('install').hidden=true;return;}
+ document.getElementById('devices-tab').hidden=false;
  const r=await fetch('/api/lan');if(!r.ok)return;const l=await r.json();
  const el=id=>document.getElementById(id), toggle=el('lan-enabled'), status=el('lan-status'), editor=el('lan-editor');
  let enabled=l.enabled;
@@ -176,14 +257,16 @@ async function refreshCache(){if(cacheBusy)return;cacheBusy=true;try{
  const res=await fetch('/api/cache');if(!res.ok)throw Error(res.status);cacheRows=await res.json();cacheLoaded=Date.now();
 }catch(e){byId('message').textContent='Cache unavailable: '+e}finally{cacheBusy=false;if(tab==='cache')renderCache();}}
 function selectTab(next){tab=next;byId('message').textContent='';
- for(const t of ['process','cache','about']){const b=byId(t+'-tab');b.setAttribute('aria-pressed',String(t===tab));b.className='border-b-2 px-3 py-2 text-sm '+(t===tab?'border-blue-500 font-semibold text-blue-300':'border-transparent text-slate-400 hover:text-slate-200');}
- byId('monitor-panel').hidden=tab==='about';byId('about-panel').hidden=tab!=='about';
+ for(const t of ['process','cache','about','devices']){const b=byId(t+'-tab');b.setAttribute('aria-pressed',String(t===tab));b.className='border-b-2 px-3 py-2 text-sm '+(t===tab?'border-blue-500 font-semibold text-blue-300':'border-transparent text-slate-400 hover:text-slate-200');}
+ byId('monitor-panel').hidden=tab==='about'||tab==='devices';byId('about-panel').hidden=tab!=='about';byId('devices-panel').hidden=tab!=='devices';
+ if(tab==='devices'){deviceRun(deviceList)();return;}
  if(tab==='about')return;
  byId('search').placeholder=tab==='process'?'Search process or package':'Search app or package';byId('search').value='';render();
  if(tab==='cache'&&Date.now()-cacheLoaded>60000)refreshCache();
 }
 byId('process-tab').onclick=()=>selectTab('process');byId('cache-tab').onclick=()=>selectTab('cache');
 byId('about-tab').onclick=()=>selectTab('about');
+byId('devices-tab').onclick=()=>selectTab('devices');
 async function refresh(){if(busy)return;busy=true;try{
  const res=await fetch('/api/processes');if(!res.ok)throw Error(res.status);rows=await res.json();render();
  const sys=await fetch('/api/system');if(sys.ok){const s=await sys.json();
