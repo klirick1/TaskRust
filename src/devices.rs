@@ -3,6 +3,9 @@ use std::{collections::HashMap, sync::{Mutex, OnceLock}};
 
 static JOBS: OnceLock<Mutex<HashMap<u64, (String, String)>>> = OnceLock::new();
 static JOB_ID: AtomicU64 = AtomicU64::new(1);
+static CACHE_DIAGNOSTIC: OnceLock<Mutex<String>> = OnceLock::new();
+fn diagnostic() -> &'static Mutex<String> { CACHE_DIAGNOSTIC.get_or_init(Default::default) }
+pub fn cache_diagnostic() -> String { diagnostic().lock().unwrap().clone() }
 fn jobs() -> &'static Mutex<HashMap<u64, (String, String)>> { JOBS.get_or_init(Default::default) }
 
 pub fn start_cache(address: &str, package: &str) -> Result<u64, String> {
@@ -20,7 +23,11 @@ pub fn start_cache(address: &str, package: &str) -> Result<u64, String> {
     }
     let address = address.to_owned(); let package = package.to_owned();
     std::thread::spawn(move || {
+        let start = Instant::now();
         let result = manage("cache", &address, &package);
+        let detail = match &result { Ok(out) => format!("Completed: {}", out.trim()), Err(e) => format!("Failed: {e}") };
+        let detail: String = detail.chars().take(1200).collect();
+        *diagnostic().lock().unwrap() = format!("Job {id} | {address} | {package} | {} ms | {detail}", start.elapsed().as_millis());
         let state = match result { Ok(_) => "Completed".into(), Err(e) => format!("Failed: {e}") };
         jobs().lock().unwrap().insert(id, (key, state));
     });
@@ -59,7 +66,7 @@ fn run_with_timeout(args: &[&str], timeout: Duration) -> Result<String, String> 
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { break status; }
             if start.elapsed() >= timeout {
                 let _ = child.kill(); let _ = child.wait();
-                return Err("ADB command timed out".into());
+                return Err(format!("ADB command timed out | stdout={} | stderr={}", preview(&stdout), preview(&stderr)));
             }
             std::thread::sleep(Duration::from_millis(50));
         };
@@ -72,6 +79,14 @@ fn run_with_timeout(args: &[&str], timeout: Duration) -> Result<String, String> 
     })();
     let _ = std::fs::remove_file(stdout); let _ = std::fs::remove_file(stderr);
     result
+}
+
+// Read only a small prefix for diagnostics, including when ADB is still waiting.
+fn preview(path: &str) -> String {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    if let Ok(file) = std::fs::File::open(path) { let _ = file.take(512).read_to_end(&mut bytes); }
+    String::from_utf8_lossy(&bytes).chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_owned()
 }
 
 fn endpoint(s: &str) -> bool {
@@ -122,7 +137,7 @@ pub fn manage(action: &str, address: &str, package: &str) -> Result<String, Stri
     };
     let out = if action == "cache" {
         run_with_timeout(&args, Duration::from_secs(120)).map_err(|e| {
-            if e == "ADB command timed out" { "ADB timed out; cache result unknown".into() } else { e }
+            if e.starts_with("ADB command timed out") { format!("ADB timed out; cache result unknown | {e}") } else { e }
         })?
     } else { run(&args)? };
     if action == "cache" && !out.contains("Success") { return Err(out); }

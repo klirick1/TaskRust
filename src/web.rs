@@ -54,6 +54,8 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
         }
     } else if !authorized {
         ("401 Unauthorized", "text/plain", "Login required".into())
+    } else if local && first == "GET /api/cache-diagnostic HTTP/1.1" {
+        ("200 OK", "text/plain", crate::devices::cache_diagnostic())
     } else if local && first.starts_with("GET /api/device-job?") {
         let id = first.split_whitespace().nth(1).and_then(|s| s.strip_prefix("/api/device-job?")).and_then(|s| s.parse::<u64>().ok());
         match id.and_then(crate::devices::job_status) {
