@@ -191,7 +191,7 @@ pub fn action(action: &str, package: &str) -> Result<(), String> {
         "stop" => { cmd.args(["force-stop", "--user", "0", package]); }
         "cache" => {
             let help = Command::new("cmd").args(["package", "help"]).output().map_err(|e| e.to_string())?;
-            if !help.status.success() || !String::from_utf8_lossy(&help.stdout).contains("--cache-only") {
+            if !String::from_utf8_lossy(&help.stdout).contains("--cache-only") {
                 return Err("Cache-only operation unsupported".into());
             }
             cmd = Command::new("cmd"); cmd.args(["package", "clear", "--user", "0", "--cache-only", package]);
