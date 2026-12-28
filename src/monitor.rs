@@ -55,6 +55,15 @@ fn user_apps() -> std::collections::HashSet<String> {
         .unwrap_or_default()
 }
 
+fn installed_apps() -> std::collections::HashSet<String> {
+    Command::new("cmd").args(["package", "list", "packages", "--user", "0"]).output().ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines()
+            .filter_map(|l| l.strip_prefix("package:"))
+            .filter(|p| package_valid(p)).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
 fn cache_bytes(path: &std::path::Path) -> Option<u64> {
     let meta = fs::symlink_metadata(path).ok()?;
     if meta.file_type().is_symlink() { return Some(0); }
@@ -91,14 +100,14 @@ fn stat(text: &str) -> Option<(u64, u64)> {
 
 impl Monitor {
     pub fn cache_list(&mut self) -> String {
-        // Include installed user apps even when no process is running.
-        self.apps = user_apps();
+        // Include system and user apps even when no process is running.
+        let installed = installed_apps();
         if self.cache_sampled.map_or(true, |t| t.elapsed().as_secs() >= 60) {
             self.cache_sizes.clear();
             self.cache_sampled = Some(Instant::now());
         }
         let mut items = Vec::new();
-        for package in &self.apps {
+        for package in &installed {
             let size = *self.cache_sizes.entry(package.clone()).or_insert_with(|| app_cache_bytes(package));
             let Some(size) = size.filter(|n| *n > 0) else { continue };
             let label = self.labels.get(package).unwrap_or(package);
@@ -120,7 +129,7 @@ impl Monitor {
         }
         if self.labels_sampled.map_or(true, |t| t.elapsed().as_secs() >= 300) {
             if let Ok(output) = Command::new("sh").args(["-c",
-                "CLASSPATH=/data/adb/modules/taskrust/bin/app-labels.jar app_process /system/bin AppLabels"]).output() {
+                "CLASSPATH=/data/adb/modules/taskrust/bin/app-labels.jar app_process /system/bin AppLabels --all"]).output() {
                 if output.status.success() {
                     self.labels.clear();
                     self.icons.clear();
@@ -181,11 +190,9 @@ impl Monitor {
 
 pub fn action(action: &str, package: &str) -> Result<(), String> {
     if !package_valid(package) { return Err("Invalid package".into()); }
-    // Require an installed third-party package; never pass input to a shell.
-    let list = Command::new("cmd").args(["package", "list", "packages", "-3", "--user", "0"]).output().map_err(|e| e.to_string())?;
-    if !list.status.success() || !String::from_utf8_lossy(&list.stdout).lines().any(|l| l.strip_prefix("package:") == Some(package)) {
-        return Err("Only installed user apps are supported".into());
-    }
+    // Cache-only can target installed system apps. Force Stop remains user-app only.
+    let installed = if action == "cache" { installed_apps() } else { user_apps() };
+    if !installed.contains(package) { return Err("Package not supported for this action".into()); }
     let mut cmd = Command::new("am");
     match action {
         "stop" => { cmd.args(["force-stop", "--user", "0", package]); }

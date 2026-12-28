@@ -4,6 +4,43 @@ use std::{collections::HashMap, sync::{Mutex, OnceLock}};
 type Samples = HashMap<u32, (u64, u64)>;
 static CPU_SAMPLES: OnceLock<Mutex<HashMap<String, (Instant, Samples)>>> = OnceLock::new();
 static SYSTEM_SAMPLES: OnceLock<Mutex<HashMap<String, (u64, u64)>>> = OnceLock::new();
+type AppMetadata = HashMap<String, (String, String)>;
+static REMOTE_LABELS: OnceLock<Mutex<HashMap<String, (Instant, AppMetadata)>>> = OnceLock::new();
+
+fn remote_labels(address: &str) -> AppMetadata {
+    let labels = REMOTE_LABELS.get_or_init(Default::default);
+    if let Some((time, data)) = labels.lock().unwrap().get(address) {
+        if time.elapsed().as_secs() < 300 { return data.clone(); }
+    }
+    // The helper runs as shell on the remote device and only reads installed app metadata.
+    let path = format!("/data/local/tmp/taskrust-labels-{}.jar", std::process::id());
+    let result = (|| -> Result<String, String> {
+        run(&["-s", address, "push", "/data/adb/modules/taskrust/bin/app-labels.jar", &path])?;
+        run(&["-s", address, "shell", &format!("CLASSPATH={path} app_process /system/bin AppLabels")])
+    })();
+    let _ = run(&["-s", address, "shell", "rm", "-f", &path]);
+    let mut data = HashMap::new();
+    if let Ok(output) = result {
+        for line in output.lines() {
+            let mut fields = line.splitn(3, '\t');
+            let pkg = fields.next().unwrap_or_default();
+            let label = fields.next().unwrap_or_default();
+            let icon = fields.next().unwrap_or_default();
+            if crate::monitor::package_valid(pkg) && !label.is_empty() && icon.len() <= 65536 && icon.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) {
+                data.insert(pkg.to_owned(), (label.to_owned(), icon.to_owned()));
+            }
+        }
+    }
+    let mut cache = labels.lock().unwrap();
+    if cache.len() >= 32 && !cache.contains_key(address) { cache.clear(); }
+    cache.insert(address.to_owned(), (Instant::now(), data.clone()));
+    data
+}
+
+fn metadata_json(labels: &AppMetadata, package: &str) -> (String, String) {
+    labels.get(package).map(|(label, icon)| (crate::web::quote(label), if icon.is_empty() { "null".into() } else { crate::web::quote(icon) }))
+        .unwrap_or_else(|| (crate::web::quote(package), "null".into()))
+}
 
 fn system_usage(address: &str) -> Result<String, String> {
     let data = run(&["-s", address, "shell", "cat /proc/meminfo; echo __TASKRUST_CPU__; head -n 1 /proc/stat"])?;
@@ -36,6 +73,7 @@ fn stat_ticks(line: &str) -> Option<(u32, u64, u64)> {
 }
 
 fn processes(address: &str) -> Result<String, String> {
+    let labels = remote_labels(address);
     // Read all counters in one shell session to avoid one ADB call per PID.
     let script = "getconf CLK_TCK; ps -A -o PID,RSS,NAME; echo __TASKRUST_STAT__; for p in /proc/[0-9]*; do IFS= read -r line < \"$p/stat\" 2>/dev/null && echo \"$line\"; done; true";
     let data = run(&["-s", address, "shell", script])?;
@@ -63,7 +101,8 @@ fn processes(address: &str) -> Result<String, String> {
             if start != old_start || ticks < before { return None; }
             Some(format!("{:.1}", (ticks - before) as f64 / hz / elapsed * 100.0))
         }).unwrap_or_else(|| "null".into());
-        rows.push(format!("{{\"pid\":{pid},\"rss\":{},\"name\":{},\"cpu\":{cpu}}}", rss.saturating_mul(1024), crate::web::quote(&name)));
+        let (label, icon) = metadata_json(&labels, name.split(':').next().unwrap_or_default());
+        rows.push(format!("{{\"pid\":{pid},\"rss\":{},\"name\":{},\"label\":{label},\"icon\":{icon},\"cpu\":{cpu}}}", rss.saturating_mul(1024), crate::web::quote(&name)));
     }
     if samples.len() >= 32 && !samples.contains_key(address) { samples.clear(); }
     samples.insert(address.to_owned(), (now, next));
@@ -134,6 +173,7 @@ pub fn request(action: &str, address: &str, pin: &str) -> Result<String, String>
         }
         "processes" => processes(address),
         "caches" => {
+            let labels = remote_labels(address);
             let data = run(&["-s", address, "shell", "dumpsys", "diskstats"])?;
             let line = |key: &str| data.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_default();
             let packages: Vec<_> = line("Package Names: [").trim_end_matches(']').split(',')
@@ -144,7 +184,8 @@ pub fn request(action: &str, address: &str, pin: &str) -> Result<String, String>
             let items: Vec<_> = packages.iter().zip(sizes).filter_map(|(pkg, size)| {
                 let size = size.filter(|n| *n > 0)?;
                 if !crate::monitor::package_valid(pkg) { return None; }
-                Some(format!("{{\"package\":{},\"cache\":{size}}}", crate::web::quote(pkg)))
+                let (label, icon) = metadata_json(&labels, pkg);
+                Some(format!("{{\"package\":{},\"label\":{label},\"icon\":{icon},\"cache\":{size}}}", crate::web::quote(pkg)))
             }).collect();
             Ok(format!("[{}]", items.join(",")))
         }

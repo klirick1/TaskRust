@@ -10,13 +10,13 @@ import java.io.ByteArrayOutputStream;
 public final class AppLabels {
     public static void main(String[] args) throws Exception {
         try {
-            collect();
+            collect(args.length > 0 && "--all".equals(args[0]));
         } catch (Throwable e) {
             e.printStackTrace(System.err);
         }
         System.exit(0);
     }
-    private static void collect() throws Exception {
+    private static void collect(boolean all) throws Exception {
         android.os.Looper.prepareMainLooper();
         Class<?> thread = Class.forName("android.app.ActivityThread");
         // systemMain() attaches a second system process to ActivityManager.
@@ -25,7 +25,7 @@ public final class AppLabels {
         Context context = (Context) thread.getMethod("getSystemContext").invoke(current);
         PackageManager pm = context.getPackageManager();
         for (ApplicationInfo app : pm.getInstalledApplications(0)) {
-            if ((app.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+            if (!all && (app.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
             try {
                 String label = pm.getApplicationLabel(app).toString();
                 String icon = "";

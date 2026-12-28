@@ -137,9 +137,9 @@ async function loadDeviceTab(tab){
  if(tab==='caches')deviceRows=data.map(r=>({...r,name:r.package}));
  else {
   const groups=new Map();
-  for(const {pid,rss,name,cpu} of data){
+  for(const {pid,rss,name,cpu,label,icon} of data){
    const pkg=name.split(':')[0],key=/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)?pkg:'PID '+pid;
-   if(!groups.has(key))groups.set(key,{name:key,rss:0,cpu:null,processes:[]});
+   if(!groups.has(key))groups.set(key,{name:key,label:label||key,icon,rss:0,cpu:null,processes:[]});
    const g=groups.get(key);g.rss+=rss;if(cpu!==null)g.cpu=(g.cpu??0)+cpu;g.processes.push({pid,name,rss,cpu});
   }deviceRows=[...groups.values()];
  }renderDeviceRows();
@@ -152,7 +152,7 @@ function renderDeviceRows(){
   b.textContent=label+(deviceSort.key===key?(deviceSort.desc?' ▾':' ▴'):'');
   b.onclick=()=>{deviceSort= deviceSort.key===key?{key,desc:!deviceSort.desc}:{key,desc:key!== 'name'};renderDeviceRows();};columns.append(b);
  }results.append(columns);
- const items=deviceRows.filter(r=>r.name.toLowerCase().includes(q)).sort((a,b)=>(deviceSort.key==='name'?a.name.localeCompare(b.name):(a[deviceSort.key]??-1)-(b[deviceSort.key]??-1))*(deviceSort.desc?-1:1)||a.name.localeCompare(b.name));
+ const items=deviceRows.filter(r=>(r.name+' '+(r.label||'')).toLowerCase().includes(q)).sort((a,b)=>(deviceSort.key==='name'?(a.label||a.name).localeCompare(b.label||b.name):(a[deviceSort.key]??-1)-(b[deviceSort.key]??-1))*(deviceSort.desc?-1:1)||a.name.localeCompare(b.name));
  if(!items.length){const p=document.createElement('p');p.className='text-sm text-slate-400';p.textContent='No matching applications';results.append(p);}
  for(const r of items){
   const card=document.createElement('article');card.className='rounded-lg bg-panel';
@@ -160,7 +160,8 @@ function renderDeviceRows(){
   const summary=document.createElement('summary');summary.className='grid cursor-pointer items-center gap-2 px-3 py-2 text-sm '+(metric==='cache'?'grid-cols-[minmax(0,1fr)_5.5rem]':'grid-cols-[minmax(0,1fr)_4.5rem_5.5rem]');
   const app=document.createElement('span');app.className='flex min-w-0 items-center gap-2';
   const arrow=document.createElement('span');arrow.className='text-slate-400';arrow.textContent=details.open?'▾':'▸';app.append(arrow);
-  const name=document.createElement('span');name.className='min-w-0 truncate font-medium';name.textContent=r.name;app.append(name);summary.append(app);
+  if(r.icon){const icon=document.createElement('img');icon.src='data:image/png;base64,'+r.icon;icon.alt='';icon.className='h-7 w-7 shrink-0 rounded';icon.onerror=()=>icon.remove();app.append(icon);}
+  const name=document.createElement('span');name.className='min-w-0 truncate font-medium';name.textContent=r.label||r.name;app.append(name);summary.append(app);
   if(metric==='rss'){const cpu=document.createElement('span');cpu.className='rounded bg-slate-800 px-1 py-1 text-right tabular-nums';cpu.textContent=r.cpu==null?'—':r.cpu.toFixed(1)+'%';summary.append(cpu);}
   const size=document.createElement('span');size.className='rounded px-1 py-1 text-right tabular-nums '+(r[metric]>=100*1048576?'bg-blue-800 text-blue-100':'bg-slate-800 text-slate-200');
   size.textContent=r[metric]<1048576?(r[metric]/1024).toFixed(0)+' KiB':(r[metric]/1048576).toFixed(1)+' MiB';summary.append(size);details.append(summary);
@@ -170,8 +171,9 @@ function renderDeviceRows(){
   if(deviceTab==='processes'&&/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)){
    const stop=document.createElement('button');stop.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200';stop.textContent='Force Stop';
    stop.onclick=async()=>{if(!confirm('Force stop '+pkg+' on '+address+'?'))return;stop.disabled=true;stop.textContent='Checking…';
-    try{await deviceCall('stop',address,'',pkg);const running=await verifyStop(pkg,address);stop.textContent=running?'Running again':'Stopped';}
-    catch(e){stop.textContent='Status unknown';deviceEl('status').textContent=e.message;}finally{stop.disabled=false;}};content.append(stop);
+    try{await deviceCall('stop',address,'',pkg);const running=await verifyStop(pkg,address);const state=running?'Running again':'Stopped';
+     showActionStatus(deviceEl('status'),pkg+' · '+state);stop.textContent=state;}
+    catch(e){stop.textContent='Status unknown';showActionStatus(deviceEl('status'),e.message);}finally{stop.disabled=false;setTimeout(()=>{if(!stop.disabled)stop.textContent='Force Stop';},4000);}};content.append(stop);
   }
   details.append(content);details.ontoggle=()=>{if(!details.isConnected)return;arrow.textContent=details.open?'▾':'▸';if(details.open)expanded.add(key);else expanded.delete(key);};card.append(details);results.append(card);
  }
@@ -182,9 +184,9 @@ async function refreshDeviceProcesses(){
  try{
   const data=await deviceCall('processes',address);if(address!==selectedDevice||deviceTab!=='processes')return;
   const groups=new Map();
-  for(const {pid,rss,name,cpu} of data){
+  for(const {pid,rss,name,cpu,label,icon} of data){
    const pkg=name.split(':')[0],key=/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)?pkg:'PID '+pid;
-   if(!groups.has(key))groups.set(key,{name:key,rss:0,cpu:null,processes:[]});
+   if(!groups.has(key))groups.set(key,{name:key,label:label||key,icon,rss:0,cpu:null,processes:[]});
    const g=groups.get(key);g.rss+=rss;if(cpu!==null)g.cpu=(g.cpu??0)+cpu;g.processes.push({pid,name,rss,cpu});
   }
   deviceRows=[...groups.values()];renderDeviceRows();
@@ -292,8 +294,8 @@ function render(){
   if(r.user_app){const stop=document.createElement('button');stop.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200';stop.textContent='Force Stop';stop.onclick=async()=>{
    if(!confirm('Force Stop '+r.label+'?'))return;stop.disabled=true;stop.textContent='Checking…';
    try{const res=await fetch('/api/action?action=stop&package='+encodeURIComponent(r.package),{method:'POST',headers:{'X-TaskRust':'1'}});const message=await res.text();if(!res.ok)throw Error(message);
-    stop.textContent=(await verifyStop(r.package))?'Running again':'Stopped';byId('message').textContent=r.label+' · '+stop.textContent;
-   }catch(e){stop.textContent='Status unknown';byId('message').textContent=String(e);}finally{stop.disabled=false;}};content.append(stop);}
+    stop.textContent=(await verifyStop(r.package))?'Running again':'Stopped';showActionStatus(byId('message'),r.label+' · '+stop.textContent);
+   }catch(e){stop.textContent='Status unknown';showActionStatus(byId('message'),String(e));}finally{stop.disabled=false;setTimeout(()=>{if(!stop.disabled)stop.textContent='Force Stop';},4000);}};content.append(stop);}
   details.append(content);details.ontoggle=()=>{if(!details.isConnected)return;arrow.textContent=details.open?'▾':'▸';if(details.open)expanded.add(r.key);else expanded.delete(r.key)};
   card.append(details);list.append(card);
  });
@@ -327,12 +329,12 @@ function renderCache(){
   card.append(details);list.append(card);
  }
 }
-let cacheStatusTimer;
-function showCacheStatus(message){
- clearTimeout(cacheStatusTimer);
- const status=byId('message');status.textContent=message;
- cacheStatusTimer=setTimeout(()=>{if(status.textContent===message)status.textContent='';},4000);
+const statusTimers=new WeakMap();
+function showActionStatus(status,message){
+ clearTimeout(statusTimers.get(status));status.textContent=message;
+ statusTimers.set(status,setTimeout(()=>{if(status.textContent===message)status.textContent='';},4000));
 }
+function showCacheStatus(message){showActionStatus(byId('message'),message);}
 let cacheRefreshPending=false;
 async function refreshCache(force=false){if(cacheBusy){if(force)cacheRefreshPending=true;return;}cacheBusy=true;try{
  const res=await fetch('/api/cache');if(!res.ok)throw Error(res.status);cacheRows=await res.json();cacheLoaded=Date.now();
