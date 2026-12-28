@@ -67,6 +67,15 @@ fn cache_bytes(path: &std::path::Path) -> Option<u64> {
     Some(total)
 }
 
+fn app_cache_bytes(package: &str) -> Option<u64> {
+    if !package_valid(package) { return None; }
+    let relative = std::path::Path::new("data/user/0").join(package).join("cache");
+    // Magisk can start services in a mount namespace without app data mounts.
+    // The init namespace exposes the device's mounted application data.
+    let init_path = std::path::Path::new("/proc/1/root").join(&relative);
+    cache_bytes(&init_path).or_else(|| cache_bytes(&std::path::Path::new("/").join(relative)))
+}
+
 pub fn package_valid(s: &str) -> bool {
     s.len() <= 255 && s.contains('.') && s.split('.').all(|p| {
         !p.is_empty() && p.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
@@ -90,8 +99,7 @@ impl Monitor {
         }
         let mut items = Vec::new();
         for package in &self.apps {
-            let size = *self.cache_sizes.entry(package.clone()).or_insert_with(||
-                cache_bytes(&std::path::Path::new("/data/user/0").join(package).join("cache")));
+            let size = *self.cache_sizes.entry(package.clone()).or_insert_with(|| app_cache_bytes(package));
             let Some(size) = size.filter(|n| *n > 0) else { continue };
             let label = self.labels.get(package).unwrap_or(package);
             let icon = self.icons.get(package).map_or_else(|| "null".into(), |v| crate::web::quote(v));
@@ -203,6 +211,9 @@ mod tests {
     #[test] fn validates_packages() {
         assert!(package_valid("com.example.app"));
         for s in ["", "android", "com.foo;id", "../foo", "com.foo bar", "com..foo"] { assert!(!package_valid(s)); }
+    }
+    #[test] fn rejects_invalid_cache_packages() {
+        assert_eq!(app_cache_bytes("../invalid"), None);
     }
     #[test] fn parses_stat_with_spaces() {
         let mut fields = vec!["0"; 20]; fields[0] = "S"; fields[11] = "12"; fields[12] = "3"; fields[19] = "42";

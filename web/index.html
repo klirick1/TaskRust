@@ -3,9 +3,9 @@
 <title>TaskRust</title>
 <link rel="stylesheet" href="/dashboard.css">
 <body class="mx-auto max-w-5xl bg-canvas p-4 font-sans text-slate-200">
-<header class="flex flex-wrap items-center justify-between gap-3">
- <div><h1 class="text-2xl font-bold">TaskRust</h1><small class="text-slate-400">Process monitor · local device</small></div>
- <div class="flex flex-wrap gap-2 text-sm">
+<header class="flex items-center justify-between gap-2">
+ <div class="shrink-0"><h1 class="text-2xl font-bold">TaskRust</h1><small class="text-slate-400">Process Monitor</small></div>
+ <div class="flex min-w-0 flex-wrap justify-end gap-1 text-xs sm:gap-2 sm:text-sm">
   <span class="rounded-lg bg-panel px-3 py-2" id="ram-total">RAM —</span>
   <span class="rounded-lg bg-panel px-3 py-2" id="cpu-total">CPU —</span>
  </div>
@@ -16,8 +16,7 @@
  <button id="about-tab" class="rounded-lg px-4 py-2" aria-pressed="false">About</button>
 </nav>
 <section id="monitor-panel">
-<p class="my-3"><label>Sort <select class="rounded-lg border border-line bg-panel p-2" id="sort"><option value="rss">RAM</option><option value="cpu">CPU</option><option value="name">Name</option><option value="cache">Cache size</option></select></label></p>
-<input class="w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
+<input class="my-3 w-full rounded-lg border border-line bg-panel p-2" id="search" placeholder="Search process or package">
 <p class="my-2 text-blue-300" id="message" role="status"></p><main class="space-y-2" id="list"></main>
 </section>
 <section id="about-panel" hidden class="my-4 rounded-xl bg-panel p-3">
@@ -36,8 +35,19 @@ function byIdLater(){
  install.onclick=async()=>{if(!latest||!confirm('Install '+latest+'?'))return;install.disabled=true;try{const r=await fetch('/api/update/install?'+latest,{method:'POST',headers:{'X-TaskRust':'1'}});status.textContent=await r.text();if(!r.ok)return;const timer=setInterval(async()=>{try{const s=await fetch('/api/update/status');status.textContent=await s.text();if(status.textContent.includes('activated')){clearInterval(timer);location.reload()}}catch(e){}},2000);setTimeout(()=>clearInterval(timer),180000)}catch(e){status.textContent=String(e)}};
 }
 let rows=[], cacheRows=[], cache=false, busy=false, tab='process', cacheBusy=false, cacheLoaded=0;
+const sorts={process:{key:'rss',desc:true},cache:{key:'cache',desc:true}};
 const expanded=new Set();
 const byId=id=>document.getElementById(id);
+function sortHeader(columns, fields){
+ const state=sorts[tab];
+ for(const [label,key] of fields){
+  const button=document.createElement('button');button.type='button';button.className='flex items-center gap-1 text-left '+(state.key===key?'font-semibold text-blue-300':'text-slate-400');
+  button.textContent=label+(state.key===key?(state.desc?' ▾':' ▴'):'');
+  button.setAttribute('aria-label','Sort by '+label+(state.key===key?(state.desc?' descending':' ascending'):''));
+  button.onclick=()=>{if(state.key===key)state.desc=!state.desc;else{state.key=key;state.desc=key!=='name';}render();};columns.append(button);
+ }
+}
+function compareRows(a,b){const {key,desc}=sorts[tab];const value=key==='name'?a.label.localeCompare(b.label):a[key]-b[key];return (desc?-value:value)||a.label.localeCompare(b.label);}
 function groupProcesses(processes){
  const groups=new Map();
  for(const r of processes){
@@ -52,11 +62,11 @@ function groupProcesses(processes){
 function render(){
  if(tab==='about')return;
  if(tab==='cache'){renderCache();return;}
- const sort=byId('sort').value, q=byId('search').value.toLowerCase();
+ const q=byId('search').value.toLowerCase();
  const list=byId('list'); list.replaceChildren();
  const columns=document.createElement('div');columns.className='grid grid-cols-[minmax(0,1fr)_4.5rem_5.5rem] gap-2 px-3 py-2 text-xs text-slate-400';
- for(const title of ['Application','CPU','RAM']){const c=document.createElement('span');c.textContent=title;columns.append(c);}list.append(columns);
- groupProcesses(rows).filter(r=>(r.package+' '+r.label).toLowerCase().includes(q)).sort((a,b)=>sort==='name'?a.label.localeCompare(b.label):b[sort]-a[sort]).forEach(r=>{
+ sortHeader(columns,[['Application','name'],['CPU','cpu'],['RAM','rss']]);list.append(columns);
+ groupProcesses(rows).filter(r=>(r.package+' '+r.label).toLowerCase().includes(q)).sort(compareRows).forEach(r=>{
   const card=document.createElement('article');card.className='rounded-lg bg-panel';
   const details=document.createElement('details');details.open=expanded.has(r.key);
   const summary=document.createElement('summary');summary.className='grid cursor-pointer grid-cols-[minmax(0,1fr)_4.5rem_5.5rem] items-center gap-2 px-3 py-2 text-sm';
@@ -77,24 +87,30 @@ function render(){
  });
 }
 function renderCache(){
- const list=byId('list'), q=byId('search').value.toLowerCase(), sort=byId('sort').value;
+ const list=byId('list'), q=byId('search').value.toLowerCase();
  list.replaceChildren();
+ const columns=document.createElement('div');columns.className='grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2 px-3 py-2 text-xs text-slate-400';
+ sortHeader(columns,[['Application','name'],['Cache','cache']]);list.append(columns);
  const items=cacheRows.filter(r=>(r.label+' '+r.package).toLowerCase().includes(q))
-  .sort((a,b)=>sort==='name'?a.label.localeCompare(b.label):b.cache-a.cache);
+  .sort(compareRows);
  if(!items.length){const p=document.createElement('p');p.className='text-slate-400';p.textContent=cacheBusy?'Loading cache…':'No matching apps with measurable cache.';list.append(p);}
  for(const r of items){
-  const card=document.createElement('article');card.className='rounded-xl bg-panel p-3';
-  const heading=document.createElement('div');heading.className='flex items-center gap-3';
-  if(r.icon){const icon=document.createElement('img');icon.src='data:image/png;base64,'+r.icon;icon.alt='';icon.className='h-10 w-10 rounded-lg';icon.onerror=()=>icon.remove();heading.append(icon);}
-  const info=document.createElement('div');info.className='min-w-0 flex-1';
-  const name=document.createElement('div');name.className='font-semibold';name.textContent=r.label;
-  const pkg=document.createElement('small');pkg.className='block truncate text-slate-400';pkg.textContent=r.package;info.append(name,pkg);
-  const size=document.createElement('span');size.textContent=(r.cache/1048576).toFixed(1)+' MiB';heading.append(info,size);card.append(heading);
-  const button=document.createElement('button');button.className='mt-3 rounded-lg bg-slate-700 px-3 py-2 disabled:opacity-45';button.textContent='Clear Cache';button.disabled=!cache;
+  const card=document.createElement('article');card.className='rounded-lg bg-panel';
+  const details=document.createElement('details'), key='cache:'+r.package;details.open=expanded.has(key);
+  const summary=document.createElement('summary');summary.className='grid cursor-pointer grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-2 text-sm';
+  const app=document.createElement('span');app.className='flex min-w-0 items-center gap-2';
+  const arrow=document.createElement('span');arrow.className='text-slate-400';arrow.textContent=details.open?'▾':'▸';app.append(arrow);
+  if(r.icon){const icon=document.createElement('img');icon.src='data:image/png;base64,'+r.icon;icon.alt='';icon.className='h-7 w-7 shrink-0 rounded';icon.onerror=()=>icon.remove();app.append(icon);}
+  const name=document.createElement('span');name.className='min-w-0 truncate font-medium';name.textContent=r.label;app.append(name);summary.append(app);
+  const size=document.createElement('span');size.className='rounded px-1 py-1 text-right tabular-nums '+(r.cache>=100*1048576?'bg-blue-800 text-blue-100':'bg-slate-800 text-slate-200');size.textContent=r.cache<1048576?(r.cache/1024).toFixed(0)+' KiB':(r.cache/1048576).toFixed(1)+' MiB';summary.append(size);details.append(summary);
+  const content=document.createElement('div');content.className='space-y-2 px-3 pb-3 text-xs text-slate-400';
+  const pkg=document.createElement('p');pkg.className='break-words';pkg.textContent=r.package;content.append(pkg);
+  const button=document.createElement('button');button.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200 disabled:opacity-45';button.textContent='Clear Cache';button.disabled=!cache;
   button.onclick=async()=>{if(!confirm('Clear cache for '+r.label+'?'))return;button.disabled=true;
    try{const res=await fetch('/api/action?action=cache&package='+encodeURIComponent(r.package),{method:'POST',headers:{'X-TaskRust':'1'}});byId('message').textContent=await res.text();if(res.ok){cacheRows=cacheRows.filter(x=>x.package!==r.package);renderCache();}}
    catch(e){byId('message').textContent=String(e)}finally{button.disabled=!cache;}};
-  card.append(button);list.append(card);
+  content.append(button);details.append(content);details.ontoggle=()=>{if(!details.isConnected)return;arrow.textContent=details.open?'▾':'▸';if(details.open)expanded.add(key);else expanded.delete(key)};
+  card.append(details);list.append(card);
  }
 }
 async function refreshCache(){if(cacheBusy)return;cacheBusy=true;try{
@@ -104,7 +120,6 @@ function selectTab(next){tab=next;byId('message').textContent='';
  for(const t of ['process','cache','about']){const b=byId(t+'-tab');b.setAttribute('aria-pressed',String(t===tab));b.className='rounded-lg px-4 py-2 '+(t===tab?'bg-blue-600':'bg-panel');}
  byId('monitor-panel').hidden=tab==='about';byId('about-panel').hidden=tab!=='about';
  if(tab==='about')return;
- const sort=byId('sort');sort.replaceChildren(...(tab==='process'?[['rss','RAM'],['cpu','CPU'],['name','Name']]:[['cache','Cache size'],['name','Name']]).map(([v,l])=>new Option(l,v)));
  byId('search').placeholder=tab==='process'?'Search process or package':'Search app or package';byId('search').value='';render();
  if(tab==='cache'&&Date.now()-cacheLoaded>60000)refreshCache();
 }
@@ -113,10 +128,10 @@ byId('about-tab').onclick=()=>selectTab('about');
 async function refresh(){if(busy)return;busy=true;try{
  const res=await fetch('/api/processes');if(!res.ok)throw Error(res.status);rows=await res.json();render();
  const sys=await fetch('/api/system');if(sys.ok){const s=await sys.json();
-  byId('ram-total').textContent=s.ram?'RAM '+(s.ram.used_kib/1048576).toFixed(1)+' / '+(s.ram.total_kib/1048576).toFixed(1)+' GiB':'RAM —';
+  byId('ram-total').textContent=s.ram&&s.ram.total_kib>0?'RAM '+(100*s.ram.used_kib/s.ram.total_kib).toFixed(0)+'% · '+(s.ram.used_kib/1048576).toFixed(1)+' / '+(s.ram.total_kib/1048576).toFixed(1)+' GiB':'RAM —';
   byId('cpu-total').textContent=s.cpu===null?'CPU —':'CPU '+s.cpu.toFixed(1)+'%';
  }
 }catch(e){byId('message').textContent='Monitor unavailable: '+e}finally{busy=false}}
 fetch('/api/capabilities').then(r=>r.json()).then(c=>{cache=c.cache;render()}).catch(()=>{});
-byId('sort').onchange=render;byId('search').oninput=render;selectTab('process');refresh();setInterval(()=>{if(!document.hidden){if(tab==='process')refresh();else if(tab==='cache'&&Date.now()-cacheLoaded>60000)refreshCache();}},3000);
+byId('search').oninput=render;selectTab('process');refresh();setInterval(()=>{if(!document.hidden){if(tab==='process')refresh();else if(tab==='cache'&&Date.now()-cacheLoaded>60000)refreshCache();}},3000);
 </script></body></html>
