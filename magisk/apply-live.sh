@@ -27,6 +27,7 @@ mkdir "$NEW"
 cp -a "$SRC/." "$NEW/"
 rm -f "$NEW/update" "$NEW/customize.sh"
 chmod 755 "$NEW/service.sh" "$NEW/bin/taskrust" "$NEW/apply-live.sh"
+[ ! -f "$NEW/bin/adb" ] || chmod 755 "$NEW/bin/adb"
 for f in module.prop service.sh bin/taskrust apply-live.sh; do
     cmp -s "$SRC/$f" "$NEW/$f" || { rm -rf "$NEW"; status "Copy failed"; exit 1; }
 done

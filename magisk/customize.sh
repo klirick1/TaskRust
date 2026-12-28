@@ -2,6 +2,7 @@
 ui_print "- TaskRust local dashboard"
 ui_print "- Open http://127.0.0.1:8767 on the device"
 set_perm "$MODPATH/bin/taskrust" 0 0 0755
+set_perm "$MODPATH/bin/adb" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/apply-live.sh" 0 0 0755
 set_perm "$MODPATH/web-update.sh" 0 0 0755
