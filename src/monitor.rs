@@ -15,10 +15,6 @@ pub struct Monitor {
 }
 
 impl Monitor {
-    pub fn invalidate_cache(&mut self) {
-        self.cache_sizes.clear();
-    }
-
     pub fn system_usage(&mut self) -> String {
         let mem = fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
             let value = |key: &str| s.lines().find_map(|line|
@@ -179,11 +175,6 @@ impl Monitor {
     }
 }
 
-pub fn cache_supported() -> bool {
-    Command::new("cmd").args(["package", "help"]).output().ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("--cache-only")).unwrap_or(false)
-}
-
 pub fn action(action: &str, package: &str) -> Result<(), String> {
     if !package_valid(package) { return Err("Invalid package".into()); }
     // Require an installed third-party package; never pass input to a shell.
@@ -194,12 +185,11 @@ pub fn action(action: &str, package: &str) -> Result<(), String> {
     let mut cmd = Command::new("am");
     match action {
         "stop" => { cmd.args(["force-stop", "--user", "0", package]); }
-        "cache" if cache_supported() => { cmd = Command::new("cmd"); cmd.args(["package", "clear", "--user", "0", "--cache-only", package]); }
         _ => return Err("Action unsupported".into()),
     }
     let out = cmd.output().map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() || stdout.contains("Failure") || (action == "cache" && !stdout.contains("Success")) {
+    if !out.status.success() || stdout.contains("Failure") {
         return Err(format!("Android action failed: {} {}", stdout.trim(), String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(())

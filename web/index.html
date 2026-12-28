@@ -17,7 +17,7 @@
  <button id="devices-tab" hidden class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">Devices</button>
 </nav>
 <section id="devices-panel" hidden class="my-4 space-y-3">
- <article class="space-y-2 rounded-xl bg-panel p-3">
+ <article class="space-y-2 rounded-lg bg-panel p-3">
  <h2 class="text-lg font-semibold">Wireless ADB</h2>
  <label class="block text-sm text-slate-400" for="device-address">IP address and port</label>
  <input id="device-address" placeholder="192.168.1.10:12345" class="w-full rounded-lg border border-line bg-canvas p-2">
@@ -29,21 +29,21 @@
  <button id="device-refresh" class="rounded-lg bg-slate-700 px-3 py-2">Refresh devices</button>
  </div>
  <p id="device-status" class="text-sm text-slate-400" role="status"></p>
- <details class="text-sm text-slate-400"><summary>Cache diagnostics</summary><p id="device-diagnostic" class="break-words"></p></details>
  </article>
- <article class="space-y-2 rounded-xl bg-panel p-3">
+ <article class="space-y-2 rounded-lg bg-panel p-3">
  <h2 class="text-lg font-semibold">Connected devices</h2>
  <div id="device-list" class="space-y-2"></div>
  </article>
- <article id="device-detail" hidden class="space-y-2 rounded-xl bg-panel p-3">
+ <article id="device-detail" hidden class="space-y-2 rounded-lg bg-panel p-3">
  <h2 id="device-model" class="text-lg font-semibold"></h2>
  <p id="device-memory" class="text-sm text-slate-400"></p>
- <div class="flex gap-2">
- <button id="device-processes" class="rounded-lg bg-slate-700 px-3 py-2">Processes</button>
- <button id="device-caches" class="rounded-lg bg-slate-700 px-3 py-2">Cache</button>
- <button id="device-disconnect" class="rounded-lg bg-slate-700 px-3 py-2">Disconnect</button>
+ <div class="flex flex-wrap gap-2 border-b border-line">
+ <button id="device-processes" class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">Process</button>
+ <button id="device-caches" class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">Cache</button>
  </div>
+ <input id="device-search" hidden class="w-full rounded-lg border border-line bg-canvas p-2" placeholder="Search app or package">
  <div id="device-results" class="space-y-2"></div>
+ <button id="device-disconnect" class="rounded-lg bg-slate-700 px-3 py-2 text-sm">Disconnect</button>
  </article>
 </section>
 <section id="monitor-panel">
@@ -88,9 +88,10 @@
 <script>
 let latest='', installed='';
 let selectedDevice='';
+let deviceTab='', deviceRows=[], deviceSort={key:'rss',desc:true};
 async function deviceCall(action,address='',pin='',pkg=''){
  const res=await fetch('/api/devices?action='+action+'&address='+encodeURIComponent(address).replace(/%3A/gi,':')+'&package='+encodeURIComponent(pkg),{
-  method:['pair','connect','disconnect','stop','cache'].includes(action)?'POST':'GET',
+  method:['pair','connect','disconnect','stop'].includes(action)?'POST':'GET',
   headers:{'X-TaskRust':'1','X-TaskRust-Pin':pin}
  });
  if(!res.ok)throw Error(await res.text());
@@ -105,7 +106,7 @@ async function deviceList(){
  for(const address of devices){const b=document.createElement('button');b.className='block rounded-lg bg-slate-700 px-3 py-2';b.textContent=address;
   b.onclick=async()=>{try{const info=await deviceCall('info',address);selectedDevice=address;deviceEl('model').textContent=info.model;
    deviceEl('memory').textContent='RAM '+((info.total_kib-info.available_kib)/1048576).toFixed(1)+' / '+(info.total_kib/1048576).toFixed(1)+' GiB';
-   deviceEl('detail').hidden=false;deviceEl('results').replaceChildren();
+   deviceEl('detail').hidden=false;await loadDeviceTab('processes');
   }catch(e){deviceEl('status').textContent=e.message;}};list.append(b);
  }
 }
@@ -115,45 +116,58 @@ for(const action of ['pair','connect'])deviceEl(action).onclick=deviceRun(async(
  const result=await deviceCall(action,address,pin);deviceEl('pin').value='';deviceEl('status').textContent=result.trim();await deviceList();
 });
 deviceEl('refresh').onclick=deviceRun(deviceList);
-deviceEl('disconnect').onclick=deviceRun(async()=>{if(!selectedDevice)return;await deviceCall('disconnect',selectedDevice);selectedDevice='';deviceEl('detail').hidden=true;await deviceList();});
-deviceEl('processes').onclick=deviceRun(async()=>{if(!selectedDevice)return;const result=await deviceCall('processes',selectedDevice);
- const results=deviceEl('results');results.replaceChildren();
- const rows=result.split('\n').slice(1).map(l=>l.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean)
-  .sort((a,b)=>Number(b[2])-Number(a[2]));
- for(const [,pid,rss,name] of rows){const row=document.createElement('div');row.className='space-y-2 rounded-lg bg-slate-800 p-2 text-sm';
-  const label=document.createElement('p');label.className='break-words';label.textContent=name+' · PID '+pid+' · '+(Number(rss)/1024).toFixed(1)+' MiB';row.append(label);
-  const pkg=name.split(':')[0];if(/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)){
-   const stop=document.createElement('button');stop.className='rounded-lg bg-slate-700 px-3 py-2';stop.textContent='Force Stop';
-   stop.onclick=deviceRun(async()=>{if(confirm('Force stop '+pkg+' on '+selectedDevice+'?'))await deviceCall('stop',selectedDevice,'',pkg);});row.append(stop);
-  }results.append(row);
+deviceEl('disconnect').onclick=deviceRun(async()=>{if(!selectedDevice)return;await deviceCall('disconnect',selectedDevice);selectedDevice='';deviceTab='';deviceRows=[];deviceEl('detail').hidden=true;await deviceList();});
+async function loadDeviceTab(tab){
+ const address=selectedDevice;if(!address)return;
+ deviceTab=tab;deviceSort={key:tab==='processes'?'rss':'cache',desc:true};deviceRows=[];
+ deviceEl('search').hidden=false;deviceEl('search').value='';
+ for(const [id,active] of [['processes',tab==='processes'],['caches',tab==='caches']]){
+  const b=deviceEl(id);b.setAttribute('aria-pressed',String(active));b.className='border-b-2 px-3 py-2 text-sm '+(active?'border-blue-500 font-semibold text-blue-300':'border-transparent text-slate-400');
  }
-});
-deviceEl('caches').onclick=deviceRun(async()=>{if(!selectedDevice)return;const data=await deviceCall('caches',selectedDevice);
- const results=deviceEl('results');results.replaceChildren();
- for(const r of data.sort((a,b)=>b.cache-a.cache)){const row=document.createElement('div');row.className='flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-800 p-2 text-sm';
-  const name=document.createElement('span');name.textContent=r.package+' · '+(r.cache/1048576).toFixed(1)+' MiB';
-  const clear=document.createElement('button');clear.className='rounded-lg bg-slate-700 px-3 py-2';clear.textContent='Clear Cache';
-  clear.onclick=async()=>{
-   const address=selectedDevice;if(!address||!confirm('Clear cache for '+r.package+' on '+address+'?'))return;
-   clear.disabled=true;clear.textContent='Clearing…';
-   try{
-    const id=(await deviceCall('cache',address,'',r.package)).trim();
-    if(!/^\d+$/.test(id))throw Error('Invalid job response');
-    while(true){
-     await new Promise(resolve=>setTimeout(resolve,1500));
-     const res=await fetch('/api/device-job?'+id,{cache:'no-store'});
-     if(!res.ok)throw Error('Job status unavailable; refresh cache list to verify');
-     const state=await res.text();
-     if(state==='Clearing')continue;
-     if(state==='Completed'){row.remove();deviceEl('status').textContent=r.package+' · Completed';break;}
-     throw Error(state);
-    }
-   }catch(e){clear.textContent='Clear Cache';clear.disabled=false;deviceEl('status').textContent=e.message;}
-   finally{try{const res=await fetch('/api/cache-diagnostic',{cache:'no-store'});if(res.ok)deviceEl('diagnostic').textContent=await res.text();}catch(_){} }
-  };
-  row.append(name,clear);results.append(row);
+ deviceEl('results').textContent='Loading…';
+ const data=await deviceCall(tab,address);if(address!==selectedDevice||tab!==deviceTab)return;
+ if(tab==='caches')deviceRows=data.map(r=>({...r,name:r.package}));
+ else {
+  const groups=new Map();
+  for(const m of data.split('\n').slice(1).map(l=>l.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean)){
+   const [,pid,rss,name]=m,pkg=name.split(':')[0],key=/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)?pkg:'PID '+pid;
+   if(!groups.has(key))groups.set(key,{name:key,rss:0,processes:[]});
+   const g=groups.get(key);g.rss+=Number(rss)*1024;g.processes.push({pid,name,rss:Number(rss)*1024});
+  }deviceRows=[...groups.values()];
+ }renderDeviceRows();
+}
+function renderDeviceRows(){
+ const results=deviceEl('results'), q=deviceEl('search').value.toLowerCase(), metric=deviceTab==='caches'?'cache':'rss';
+ results.replaceChildren();const columns=document.createElement('div');columns.className='grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2 px-3 py-2 text-xs text-slate-400';
+ for(const [label,key] of [['Application','name'],[metric==='cache'?'Cache':'RAM',metric]]){
+  const b=document.createElement('button');b.className='text-left '+(deviceSort.key===key?'font-semibold text-blue-300':'text-slate-400');
+  b.textContent=label+(deviceSort.key===key?(deviceSort.desc?' ▾':' ▴'):'');
+  b.onclick=()=>{deviceSort= deviceSort.key===key?{key,desc:!deviceSort.desc}:{key,desc:key!== 'name'};renderDeviceRows();};columns.append(b);
+ }results.append(columns);
+ const items=deviceRows.filter(r=>r.name.toLowerCase().includes(q)).sort((a,b)=>(deviceSort.key==='name'?a.name.localeCompare(b.name):a[metric]-b[metric])*(deviceSort.desc?-1:1)||a.name.localeCompare(b.name));
+ if(!items.length){const p=document.createElement('p');p.className='text-sm text-slate-400';p.textContent='No matching applications';results.append(p);}
+ for(const r of items){
+  const card=document.createElement('article');card.className='rounded-lg bg-panel';
+  const details=document.createElement('details'), key='device:'+selectedDevice+':'+deviceTab+':'+r.name;details.open=expanded.has(key);
+  const summary=document.createElement('summary');summary.className='grid cursor-pointer grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-2 text-sm';
+  const app=document.createElement('span');app.className='flex min-w-0 items-center gap-2';
+  const arrow=document.createElement('span');arrow.className='text-slate-400';arrow.textContent=details.open?'▾':'▸';app.append(arrow);
+  const name=document.createElement('span');name.className='min-w-0 truncate font-medium';name.textContent=r.name;app.append(name);summary.append(app);
+  const size=document.createElement('span');size.className='rounded px-1 py-1 text-right tabular-nums '+(r[metric]>=100*1048576?'bg-blue-800 text-blue-100':'bg-slate-800 text-slate-200');
+  size.textContent=r[metric]<1048576?(r[metric]/1024).toFixed(0)+' KiB':(r[metric]/1048576).toFixed(1)+' MiB';summary.append(size);details.append(summary);
+  const content=document.createElement('div');content.className='space-y-2 px-3 pb-3 text-xs text-slate-400';
+  for(const p of r.processes||[]){const line=document.createElement('p');line.className='break-words rounded bg-slate-800 px-2 py-1';line.textContent='PID '+p.pid+' · '+p.name+' · '+(p.rss/1048576).toFixed(1)+' MiB';content.append(line);}
+  const pkg=r.name,address=selectedDevice;
+  if(deviceTab==='processes'&&/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)){
+   const stop=document.createElement('button');stop.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200';stop.textContent='Force Stop';
+   stop.onclick=deviceRun(async()=>{if(confirm('Force stop '+pkg+' on '+address+'?'))await deviceCall('stop',address,'',pkg);});content.append(stop);
+  }
+  details.append(content);details.ontoggle=()=>{if(!details.isConnected)return;arrow.textContent=details.open?'▾':'▸';if(details.open)expanded.add(key);else expanded.delete(key);};card.append(details);results.append(card);
  }
-});
+}
+deviceEl('processes').onclick=deviceRun(()=>loadDeviceTab('processes'));
+deviceEl('caches').onclick=deviceRun(()=>loadDeviceTab('caches'));
+deviceEl('search').oninput=renderDeviceRows;
 fetch('/api/capabilities').then(r=>r.json()).then(async c=>{
  if(!c.local){document.getElementById('install').hidden=true;return;}
  document.getElementById('devices-tab').hidden=false;
@@ -263,11 +277,7 @@ function renderCache(){
   const size=document.createElement('span');size.className='rounded px-1 py-1 text-right tabular-nums '+(r.cache>=100*1048576?'bg-blue-800 text-blue-100':'bg-slate-800 text-slate-200');size.textContent=r.cache<1048576?(r.cache/1024).toFixed(0)+' KiB':(r.cache/1048576).toFixed(1)+' MiB';summary.append(size);details.append(summary);
   const content=document.createElement('div');content.className='space-y-2 px-3 pb-3 text-xs text-slate-400';
   const pkg=document.createElement('p');pkg.className='break-words';pkg.textContent=r.package;content.append(pkg);
-  const button=document.createElement('button');button.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200 disabled:opacity-45';button.textContent='Clear Cache';button.disabled=!cache;
-  button.onclick=async()=>{if(!confirm('Clear cache for '+r.label+'?'))return;button.disabled=true;
-   try{const res=await fetch('/api/action?action=cache&package='+encodeURIComponent(r.package),{method:'POST',headers:{'X-TaskRust':'1'}});byId('message').textContent=await res.text();if(res.ok){cacheRows=cacheRows.filter(x=>x.package!==r.package);renderCache();}}
-   catch(e){byId('message').textContent=String(e)}finally{button.disabled=!cache;}};
-  content.append(button);details.append(content);details.ontoggle=()=>{if(!details.isConnected)return;arrow.textContent=details.open?'▾':'▸';if(details.open)expanded.add(key);else expanded.delete(key)};
+  details.append(content);details.ontoggle=()=>{if(!details.isConnected)return;arrow.textContent=details.open?'▾':'▸';if(details.open)expanded.add(key);else expanded.delete(key)};
   card.append(details);list.append(card);
  }
 }
@@ -292,6 +302,5 @@ async function refresh(){if(busy)return;busy=true;try{
   byId('cpu-total').textContent=s.cpu===null?'CPU —':'CPU '+s.cpu.toFixed(1)+'%';
  }
 }catch(e){byId('message').textContent='Monitor unavailable: '+e}finally{busy=false}}
-fetch('/api/capabilities').then(r=>r.json()).then(c=>{cache=c.cache;render()}).catch(()=>{});
 byId('search').oninput=render;selectTab('process');refresh();setInterval(()=>{if(!document.hidden){if(tab==='process')refresh();else if(tab==='cache'&&Date.now()-cacheLoaded>60000)refreshCache();}},3000);
 </script></body></html>
