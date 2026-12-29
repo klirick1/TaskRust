@@ -8,7 +8,8 @@ android="$sdk/sdk/android-33-ext5/android.jar"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/classes" "$tmp/dex" "$root/assets"
-javac -source 8 -target 8 -bootclasspath "$android" -d "$tmp/classes" "$root/java/AppLabels.java"
-"$sdk/sdk/android-15/d8" --lib "$android" --min-api 33 --output "$tmp/dex" "$tmp/classes/AppLabels.class"
+javac -source 8 -target 8 -bootclasspath "$android" -d "$tmp/classes" "$root/java/AppLabels.java" "$root/java/RemoteCache.java"
+"$sdk/sdk/android-15/d8" --lib "$android" --min-api 33 --output "$tmp/dex" "$tmp/classes/AppLabels.class" "$tmp/classes/RemoteCache.class"
 (cd "$tmp/dex" && zip -q "$tmp/labels.jar" classes.dex)
 install -m 644 "$tmp/labels.jar" "$root/assets/app-labels.jar"
+install -m 644 "$tmp/labels.jar" "$root/assets/remote-cache.jar"

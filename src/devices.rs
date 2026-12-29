@@ -6,6 +6,7 @@ static CPU_SAMPLES: OnceLock<Mutex<HashMap<String, (Instant, Samples)>>> = OnceL
 static SYSTEM_SAMPLES: OnceLock<Mutex<HashMap<String, (u64, u64)>>> = OnceLock::new();
 type AppMetadata = HashMap<String, (String, String)>;
 static REMOTE_LABELS: OnceLock<Mutex<HashMap<String, (Instant, AppMetadata)>>> = OnceLock::new();
+static REMOTE_CACHES: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
 
 fn remote_labels(address: &str) -> AppMetadata {
     let labels = REMOTE_LABELS.get_or_init(Default::default);
@@ -40,6 +41,40 @@ fn remote_labels(address: &str) -> AppMetadata {
 fn metadata_json(labels: &AppMetadata, package: &str) -> (String, String) {
     labels.get(package).map(|(label, icon)| (crate::web::quote(label), if icon.is_empty() { "null".into() } else { crate::web::quote(icon) }))
         .unwrap_or_else(|| (crate::web::quote(package), "null".into()))
+}
+
+fn remote_caches(address: &str) -> Result<String, String> {
+    let cache = REMOTE_CACHES.get_or_init(Default::default);
+    if let Some((time, data)) = cache.lock().unwrap().get(address) {
+        if time.elapsed().as_secs() < 60 { return Ok(data.clone()); }
+    }
+    let labels = remote_labels(address);
+    let path = format!("/data/local/tmp/taskrust-cache-{}.jar", std::process::id());
+    let result = (|| {
+        run(&["-s", address, "push", "/data/adb/modules/taskrust/bin/remote-cache.jar", &path])?;
+        run(&["-s", address, "shell", "chmod", "444", &path])?;
+        run_with_timeout(&["-s", address, "shell",
+            &format!("CLASSPATH={path} app_process /system/bin RemoteCache")], Duration::from_secs(90))
+    })();
+    let _ = run(&["-s", address, "shell", "rm", "-f", &path]);
+    let output = result?;
+    let mut items = Vec::new();
+    let mut valid = 0;
+    for line in output.lines() {
+        let Some((pkg, bytes)) = line.split_once('\t') else { continue };
+        if !crate::monitor::package_valid(pkg) { continue; }
+        let Ok(size) = bytes.trim().parse::<u64>() else { continue };
+        valid += 1;
+        if size == 0 { continue; }
+        let (label, icon) = metadata_json(&labels, pkg);
+        items.push(format!("{{\"package\":{},\"label\":{label},\"icon\":{icon},\"cache\":{size}}}", crate::web::quote(pkg)));
+    }
+    if valid == 0 { return Err("Cache statistics unavailable; device denied access or helper failed".into()); }
+    let result = format!("[{}]", items.join(","));
+    let mut cache = cache.lock().unwrap();
+    if cache.len() >= 32 && !cache.contains_key(address) { cache.clear(); }
+    cache.insert(address.to_owned(), (Instant::now(), result.clone()));
+    Ok(result)
 }
 
 fn system_usage(address: &str) -> Result<String, String> {
@@ -172,23 +207,7 @@ pub fn request(action: &str, address: &str, pin: &str) -> Result<String, String>
                 crate::web::quote(model.trim()), value("MemTotal:").unwrap_or(0), value("MemAvailable:").unwrap_or(0)))
         }
         "processes" => processes(address),
-        "caches" => {
-            let labels = remote_labels(address);
-            let data = run(&["-s", address, "shell", "dumpsys", "diskstats"])?;
-            let line = |key: &str| data.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_default();
-            let packages: Vec<_> = line("Package Names: [").trim_end_matches(']').split(',')
-                .map(|s| s.trim().trim_matches('"')).collect();
-            let sizes: Vec<_> = line("Cache Sizes: [").trim_end_matches(']').split(',')
-                .map(|s| s.trim().parse::<u64>().ok()).collect();
-            if packages.len() != sizes.len() || packages.is_empty() { return Err("Cache statistics unavailable".into()); }
-            let items: Vec<_> = packages.iter().zip(sizes).filter_map(|(pkg, size)| {
-                let size = size.filter(|n| *n > 0)?;
-                if !crate::monitor::package_valid(pkg) { return None; }
-                let (label, icon) = metadata_json(&labels, pkg);
-                Some(format!("{{\"package\":{},\"label\":{label},\"icon\":{icon},\"cache\":{size}}}", crate::web::quote(pkg)))
-            }).collect();
-            Ok(format!("[{}]", items.join(",")))
-        }
+        "caches" => remote_caches(address),
         "stop" => Err("Package required".into()),
         _ => Err("Invalid action".into()),
     }
