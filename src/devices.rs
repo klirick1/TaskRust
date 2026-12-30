@@ -215,6 +215,14 @@ pub fn request(action: &str, address: &str, pin: &str) -> Result<String, String>
 
 pub fn manage(action: &str, address: &str, package: &str) -> Result<String, String> {
     if !endpoint(address) || !crate::monitor::package_valid(package) { return Err("Invalid device or package".into()); }
+    if action == "cache" {
+        let help = run(&["-s", address, "shell", "cmd", "package", "help"])?;
+        if !help.contains("--cache-only") { return Err("Cache-only operation unsupported".into()); }
+        let out = run_with_timeout(&["-s", address, "shell", "pm", "clear", "--user", "0", "--cache-only", package], Duration::from_secs(30))?;
+        if out.trim() != "Success" { return Err(format!("Cache clear failed: {}", out.trim())); }
+        if let Some(cache) = REMOTE_CACHES.get() { cache.lock().unwrap().remove(address); }
+        return Ok(out);
+    }
     let args = match action {
         "stop" => vec!["-s", address, "shell", "am", "force-stop", "--user", "0", package],
         _ => return Err("Invalid action".into()),

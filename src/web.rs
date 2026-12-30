@@ -77,7 +77,7 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
                 match k { "action" => action = v, "address" => address = v, "package" => package = v, _ => {} }
             }
         }
-        let result = if action == "stop" {
+        let result = if matches!(action, "stop" | "cache") {
             crate::devices::manage(action, address, package)
         } else { crate::devices::request(action, address, header("X-TaskRust-Pin").unwrap_or_default()) };
         match result { Ok(body) => ("200 OK", "text/plain", body), Err(e) => ("400 Bad Request", "text/plain", e) }
