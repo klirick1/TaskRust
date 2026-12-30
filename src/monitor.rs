@@ -85,6 +85,20 @@ fn app_cache_bytes(package: &str) -> Option<u64> {
     cache_bytes(&init_path).or_else(|| cache_bytes(&std::path::Path::new("/").join(relative)))
 }
 
+fn android_cache_sizes() -> Option<HashMap<String, Option<u64>>> {
+    let output = Command::new("sh").args(["-c",
+        "CLASSPATH=/data/adb/modules/taskrust/bin/remote-cache.jar app_process /system/bin RemoteCache"])
+        .stderr(std::process::Stdio::null()).output().ok()?;
+    if !output.status.success() { return None; }
+    let sizes: HashMap<_, _> = String::from_utf8_lossy(&output.stdout).lines()
+        .filter_map(|line| {
+            let (package, bytes) = line.split_once('\t')?;
+            if !package_valid(package) { return None; }
+            Some((package.to_owned(), Some(bytes.trim().parse::<u64>().ok()?)))
+        }).collect();
+    if sizes.is_empty() { None } else { Some(sizes) }
+}
+
 pub fn package_valid(s: &str) -> bool {
     s.len() <= 255 && s.contains('.') && s.split('.').all(|p| {
         !p.is_empty() && p.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
@@ -105,6 +119,9 @@ impl Monitor {
         if self.cache_sampled.map_or(true, |t| t.elapsed().as_secs() >= 60) {
             self.cache_sizes.clear();
             self.cache_sampled = Some(Instant::now());
+            if let Some(sizes) = android_cache_sizes() {
+                self.cache_sizes = sizes;
+            }
         }
         let mut items = Vec::new();
         for package in &installed {
