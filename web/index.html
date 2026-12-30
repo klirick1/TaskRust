@@ -91,7 +91,7 @@ let selectedDevice='';
 let deviceTab='', deviceRows=[], deviceSort={key:'rss',desc:true}, deviceRefreshing=false;
 async function deviceCall(action,address='',pin='',pkg=''){
  const res=await fetch('/api/devices?action='+action+'&address='+encodeURIComponent(address).replace(/%3A/gi,':')+'&package='+encodeURIComponent(pkg),{
-  method:['pair','connect','disconnect','stop','cache'].includes(action)?'POST':'GET',
+  method:['pair','connect','disconnect','stop','info-app'].includes(action)?'POST':'GET',
   headers:{'X-TaskRust':'1','X-TaskRust-Pin':pin}
  });
  if(!res.ok)throw Error(await res.text());
@@ -169,17 +169,12 @@ function renderDeviceRows(){
   for(const p of r.processes||[]){const line=document.createElement('p');line.className='break-words rounded bg-slate-800 px-2 py-1';line.textContent='PID '+p.pid+' · '+p.name+' · '+(p.rss/1048576).toFixed(1)+' MiB';content.append(line);}
   const pkg=r.name,address=selectedDevice;
   if(deviceTab==='caches'){
-   const clear=document.createElement('button');clear.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200';clear.textContent='Clear Cache';
-   clear.onclick=async()=>{if(!confirm('Clear cache for '+(r.label||pkg)+' on '+address+'?'))return;
-    clear.disabled=true;clear.textContent='Clearing…';
-    let error='';try{await deviceCall('cache',address,'',pkg);}catch(e){error=e.message;}
-    try{
-     const data=await deviceCall('caches',address), remaining=data.find(x=>x.package===pkg)?.cache??0;
-     showActionStatus(deviceEl('status'),remaining<r.cache?'Cache reduced · '+pkg:(error?'Clear not confirmed · '+error:'Cache size unchanged · '+pkg));
-     if(selectedDevice===address&&deviceTab==='caches'){deviceRows=data.map(x=>({...x,name:x.package}));renderDeviceRows();}}
-    catch(e){showActionStatus(deviceEl('status'),'Cache verification unavailable · '+(error||e.message));}
-    finally{clear.disabled=false;clear.textContent='Clear Cache';}
-   };content.append(clear);
+   const info=document.createElement('button');info.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200';info.textContent='Open App Info';
+   info.onclick=async()=>{info.disabled=true;
+    try{await deviceCall('info-app',address,'',pkg);showActionStatus(deviceEl('status'),'App Info opened · '+pkg);}
+    catch(e){showActionStatus(deviceEl('status'),e.message);}
+    finally{info.disabled=false;}
+   };content.append(info);
   }
   if(deviceTab==='processes'&&/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)){
    const stop=document.createElement('button');stop.className='rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-200';stop.textContent='Force Stop';

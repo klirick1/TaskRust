@@ -215,6 +215,10 @@ pub fn request(action: &str, address: &str, pin: &str) -> Result<String, String>
 
 pub fn manage(action: &str, address: &str, package: &str) -> Result<String, String> {
     if !endpoint(address) || !crate::monitor::package_valid(package) { return Err("Invalid device or package".into()); }
+    if action == "info-app" {
+        return run(&["-s", address, "shell", "am", "start", "-a",
+            "android.settings.APPLICATION_DETAILS_SETTINGS", "-d", &format!("package:{package}")]);
+    }
     if action == "cache" {
         // Some Android builds print valid help but return 255.
         let help = run(&["-s", address, "shell", "cmd package help 2>&1; true"])?;
