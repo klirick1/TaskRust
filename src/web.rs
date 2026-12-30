@@ -1,4 +1,4 @@
-use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, process::Command, sync::{Arc, Mutex}, time::Duration};
+use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, process::Command, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use crate::monitor::{self, Monitor};
 use crate::lan::Lan;
 
@@ -16,7 +16,14 @@ pub fn quote(s: &str) -> String {
     out
 }
 
-fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<Lan>>) -> std::io::Result<()> {
+#[derive(Default)]
+struct ProcessSnapshot {
+    body: Option<String>,
+    requested: Option<Instant>,
+    sampled: Option<Instant>,
+}
+
+fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, system: Arc<Mutex<Monitor>>, processes: Arc<Mutex<ProcessSnapshot>>, lan: Arc<Mutex<Lan>>) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut buf = [0u8; 8192];
     let mut n = 0;
@@ -99,11 +106,17 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
     } else if first == "GET / HTTP/1.1" {
         ("200 OK", "text/html; charset=utf-8", include_str!("../web/index.html").into())
     } else if first == "GET /api/processes HTTP/1.1" {
-        ("200 OK", "application/json", monitor.lock().unwrap().snapshot())
+        let mut snapshot = processes.lock().unwrap();
+        snapshot.requested = Some(Instant::now());
+        match (&snapshot.body, snapshot.sampled) {
+            (Some(body), Some(t)) if t.elapsed() < Duration::from_secs(30) =>
+                ("200 OK", "application/json", body.clone()),
+            _ => ("503 Service Unavailable", "text/plain", "Process list is loading".into()),
+        }
     } else if first == "GET /api/cache HTTP/1.1" {
         ("200 OK", "application/json", monitor.lock().unwrap().cache_list())
     } else if first == "GET /api/system HTTP/1.1" {
-        ("200 OK", "application/json", monitor.lock().unwrap().system_usage())
+        ("200 OK", "application/json", system.lock().unwrap().system_usage())
     } else if first == "GET /api/version HTTP/1.1" {
         match std::fs::read_to_string("/data/adb/modules/taskrust/module.prop") {
             Ok(props) => {
@@ -187,9 +200,27 @@ fn is_newer_than_installed(candidate: &str) -> bool {
 pub fn serve() -> std::io::Result<()> {
     let listener = TcpListener::bind("0.0.0.0:8767")?;
     let monitor = Arc::new(Mutex::new(Monitor::default()));
+    let system = Arc::new(Mutex::new(Monitor::default()));
+    let processes = Arc::new(Mutex::new(ProcessSnapshot {
+        requested: Some(Instant::now()), ..Default::default()
+    }));
+    let worker_monitor = Arc::clone(&monitor);
+    let worker_processes = Arc::clone(&processes);
+    std::thread::spawn(move || loop {
+        let active = worker_processes.lock().unwrap().requested
+            .map_or(false, |t| t.elapsed() < Duration::from_secs(30));
+        if active {
+            let body = worker_monitor.lock().unwrap().snapshot();
+            let mut state = worker_processes.lock().unwrap();
+            state.body = Some(body);
+            state.sampled = Some(Instant::now());
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    });
     let lan = Arc::new(Mutex::new(Lan::load()));
     for stream in listener.incoming().flatten() {
-        let _ = handle(stream, Arc::clone(&monitor), Arc::clone(&lan));
+        let (monitor, system, processes, lan) = (Arc::clone(&monitor), Arc::clone(&system), Arc::clone(&processes), Arc::clone(&lan));
+        std::thread::spawn(move || { let _ = handle(stream, monitor, system, processes, lan); });
     }
     Ok(())
 }

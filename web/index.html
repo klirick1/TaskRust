@@ -358,12 +358,17 @@ function selectTab(next){tab=next;byId('message').textContent='';
 byId('process-tab').onclick=()=>selectTab('process');byId('cache-tab').onclick=()=>selectTab('cache');
 byId('about-tab').onclick=()=>selectTab('about');
 byId('devices-tab').onclick=()=>selectTab('devices');
-async function refresh(){if(busy)return;busy=true;try{
- const res=await fetch('/api/processes');if(!res.ok)throw Error(res.status);rows=await res.json();render();
+let systemBusy=false;
+async function refreshSystem(){if(systemBusy)return;systemBusy=true;try{
  const sys=await fetch('/api/system');if(sys.ok){const s=await sys.json();
   byId('ram-total').textContent=s.ram&&s.ram.total_kib>0?'RAM '+(100*s.ram.used_kib/s.ram.total_kib).toFixed(0)+'% · '+(s.ram.used_kib/1048576).toFixed(1)+' / '+(s.ram.total_kib/1048576).toFixed(1)+' GiB':'RAM —';
   byId('cpu-total').textContent=s.cpu===null?'CPU —':'CPU '+s.cpu.toFixed(1)+'%';
  }
+}catch(e){}finally{systemBusy=false}}
+async function refresh(){refreshSystem();if(busy)return;busy=true;try{
+ const res=await fetch('/api/processes');
+ if(res.status===503){if(!rows.length)byId('message').textContent='Loading processes…';return;}
+ if(!res.ok)throw Error(res.status);rows=await res.json();byId('message').textContent='';render();
 }catch(e){byId('message').textContent='Monitor unavailable: '+e}finally{busy=false}}
 byId('search').oninput=render;selectTab('process');refresh();setInterval(()=>{if(!document.hidden){if(tab==='process')refresh();else if(tab==='cache'&&Date.now()-cacheLoaded>60000)refreshCache();else if(tab==='devices'){refreshDeviceSystem();refreshDeviceProcesses();}}},3000);
 </script></body></html>
