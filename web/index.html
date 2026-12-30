@@ -207,8 +207,8 @@ deviceEl('processes').onclick=deviceRun(()=>loadDeviceTab('processes'));
 deviceEl('caches').onclick=deviceRun(()=>loadDeviceTab('caches'));
 deviceEl('search').oninput=renderDeviceRows;
 fetch('/api/capabilities').then(r=>r.json()).then(async c=>{
- if(!c.local){document.getElementById('install').hidden=true;return;}
  document.getElementById('devices-tab').hidden=false;
+ if(!c.local)return;
  const r=await fetch('/api/lan');if(!r.ok)return;const l=await r.json();
  const el=id=>document.getElementById(id), toggle=el('lan-enabled'), status=el('lan-status'), editor=el('lan-editor');
  let enabled=l.enabled;

@@ -54,7 +54,7 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
         }
     } else if !authorized {
         ("401 Unauthorized", "text/plain", "Login required".into())
-    } else if local && first.starts_with("GET /api/devices?") {
+    } else if first.starts_with("GET /api/devices?") {
         let query = first.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/devices?");
         let mut action = ""; let mut address = "";
         for pair in query.split('&') {
@@ -69,7 +69,7 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
             Ok(body) => ("200 OK", if matches!(action, "info" | "system" | "caches" | "processes") { "application/json" } else { "text/plain" }, body),
             Err(e) => ("400 Bad Request", "text/plain", e),
         }
-    } else if local && first.starts_with("POST /api/devices?") && header("X-TaskRust") == Some("1") {
+    } else if first.starts_with("POST /api/devices?") && header("X-TaskRust") == Some("1") {
         let query = first.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/devices?");
         let mut action = ""; let mut address = ""; let mut package = "";
         for pair in query.split('&') {
@@ -81,8 +81,8 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
             crate::devices::manage(action, address, package)
         } else { crate::devices::request(action, address, header("X-TaskRust-Pin").unwrap_or_default()) };
         match result { Ok(body) => ("200 OK", "text/plain", body), Err(e) => ("400 Bad Request", "text/plain", e) }
-    } else if first.contains("/api/devices") && !local {
-        ("403 Forbidden", "text/plain", "Local access required".into())
+    } else if first.contains("/api/devices") {
+        ("403 Forbidden", "text/plain", "Invalid device request".into())
     } else if local && first == "GET /api/lan HTTP/1.1" {
         ("200 OK", "application/json", format!("{{\"enabled\":{}}}", lan.lock().unwrap().enabled))
     } else if local && first.starts_with("POST /api/lan?") && header("X-TaskRust") == Some("1") {
@@ -94,7 +94,7 @@ fn handle(mut stream: TcpStream, monitor: Arc<Mutex<Monitor>>, lan: Arc<Mutex<La
             Ok(()) => ("200 OK", "text/plain", "LAN settings saved".into()),
             Err(e) => ("400 Bad Request", "text/plain", e),
         }
-    } else if !local && (first.starts_with("POST /api/update/") || first.starts_with("POST /api/lan") || first.starts_with("GET /api/lan")) {
+    } else if !local && (first.starts_with("POST /api/lan") || first.starts_with("GET /api/lan")) {
         ("403 Forbidden", "text/plain", "Local access required".into())
     } else if first == "GET / HTTP/1.1" {
         ("200 OK", "text/html; charset=utf-8", include_str!("../web/index.html").into())
