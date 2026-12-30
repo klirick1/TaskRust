@@ -7,6 +7,7 @@ static SYSTEM_SAMPLES: OnceLock<Mutex<HashMap<String, (u64, u64)>>> = OnceLock::
 type AppMetadata = HashMap<String, (String, String)>;
 static REMOTE_LABELS: OnceLock<Mutex<HashMap<String, (Instant, AppMetadata)>>> = OnceLock::new();
 static REMOTE_CACHES: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
+static REMOTE_PROCESSES: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
 
 fn remote_labels(address: &str) -> AppMetadata {
     let labels = REMOTE_LABELS.get_or_init(Default::default);
@@ -108,6 +109,10 @@ fn stat_ticks(line: &str) -> Option<(u32, u64, u64)> {
 }
 
 fn processes(address: &str) -> Result<String, String> {
+    let snapshots = REMOTE_PROCESSES.get_or_init(Default::default);
+    if let Some((sampled, body)) = snapshots.lock().unwrap().get(address) {
+        if sampled.elapsed() < Duration::from_secs(2) { return Ok(body.clone()); }
+    }
     let labels = remote_labels(address);
     // Read all counters in one shell session to avoid one ADB call per PID.
     let script = "getconf CLK_TCK; ps -A -o PID,RSS,NAME; echo __TASKRUST_STAT__; for p in /proc/[0-9]*; do IFS= read -r line < \"$p/stat\" 2>/dev/null && echo \"$line\"; done; true";
@@ -141,7 +146,11 @@ fn processes(address: &str) -> Result<String, String> {
     }
     if samples.len() >= 32 && !samples.contains_key(address) { samples.clear(); }
     samples.insert(address.to_owned(), (now, next));
-    Ok(format!("[{}]", rows.join(",")))
+    let body = format!("[{}]", rows.join(","));
+    let mut cache = snapshots.lock().unwrap();
+    if cache.len() >= 32 && !cache.contains_key(address) { cache.clear(); }
+    cache.insert(address.to_owned(), (Instant::now(), body.clone()));
+    Ok(body)
 }
 
 const ADB: &str = "/data/adb/modules/taskrust/bin/adb";
@@ -234,6 +243,7 @@ pub fn manage(action: &str, address: &str, package: &str) -> Result<String, Stri
         _ => return Err("Invalid action".into()),
     };
     let out = run(&args)?;
+    if let Some(cache) = REMOTE_PROCESSES.get() { cache.lock().unwrap().remove(address); }
     Ok(out)
 }
 

@@ -89,6 +89,26 @@
 let latest='', installed='';
 let selectedDevice='';
 let deviceTab='', deviceRows=[], deviceSort={key:'rss',desc:true}, deviceRefreshing=false;
+const deviceSnapshots=new Map();
+const devicePending=new Map();
+function deviceSnapshot(address,tab){
+ const entry=deviceSnapshots.get(address+'|'+tab);
+ return entry&&Date.now()-entry.time<(tab==='caches'?60000:2000)?entry.data:null;
+}
+function saveDeviceSnapshot(address,tab,data){
+ if(deviceSnapshots.size>=64)deviceSnapshots.clear();
+ deviceSnapshots.set(address+'|'+tab,{time:Date.now(),data});
+}
+async function deviceData(address,tab){
+ const cached=deviceSnapshot(address,tab);if(cached)return cached;
+ const key=address+'|'+tab;
+ if(!devicePending.has(key)){
+  const pending=deviceCall(tab,address).then(data=>{saveDeviceSnapshot(address,tab,data);return data;})
+   .finally(()=>devicePending.delete(key));
+  devicePending.set(key,pending);
+ }
+ return devicePending.get(key);
+}
 async function deviceCall(action,address='',pin='',pkg=''){
  const res=await fetch('/api/devices?action='+action+'&address='+encodeURIComponent(address).replace(/%3A/gi,':')+'&package='+encodeURIComponent(pkg),{
   method:['pair','connect','disconnect','stop','info-app'].includes(action)?'POST':'GET',
@@ -133,7 +153,8 @@ async function loadDeviceTab(tab){
   const b=deviceEl(id);b.setAttribute('aria-pressed',String(active));b.className='border-b-2 px-3 py-2 text-sm '+(active?'border-blue-500 font-semibold text-blue-300':'border-transparent text-slate-400');
  }
  deviceEl('results').textContent='Loading…';
- const data=await deviceCall(tab,address);if(address!==selectedDevice||tab!==deviceTab)return;
+ const data=await deviceData(address,tab);
+ if(address!==selectedDevice||tab!==deviceTab)return;
  if(tab==='caches')deviceRows=data.map(r=>({...r,name:r.package}));
  else {
   const groups=new Map();
@@ -143,6 +164,8 @@ async function loadDeviceTab(tab){
    const g=groups.get(key);g.rss+=rss;if(cpu!==null)g.cpu=(g.cpu??0)+cpu;g.processes.push({pid,name,rss,cpu});
   }deviceRows=[...groups.values()];
  }renderDeviceRows();
+ // Warm Cache after the initial Process response, when metadata is available.
+ if(tab==='processes')deviceData(address,'caches').catch(()=>{});
 }
 function renderDeviceRows(){
  const results=deviceEl('results'), q=deviceEl('search').value.toLowerCase(), metric=deviceTab==='caches'?'cache':'rss';
@@ -191,6 +214,7 @@ async function refreshDeviceProcesses(){
  const address=selectedDevice;deviceRefreshing=true;
  try{
   const data=await deviceCall('processes',address);if(address!==selectedDevice||deviceTab!=='processes')return;
+  saveDeviceSnapshot(address,'processes',data);
   const groups=new Map();
   for(const {pid,rss,name,cpu,label,icon} of data){
    const pkg=name.split(':')[0],key=/^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/.test(pkg)?pkg:'PID '+pid;
