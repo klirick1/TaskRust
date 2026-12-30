@@ -218,9 +218,10 @@ pub fn manage(action: &str, address: &str, package: &str) -> Result<String, Stri
     if action == "cache" {
         let help = run(&["-s", address, "shell", "cmd", "package", "help"])?;
         if !help.contains("--cache-only") { return Err("Cache-only operation unsupported".into()); }
-        let out = run_with_timeout(&["-s", address, "shell", "pm", "clear", "--user", "0", "--cache-only", package], Duration::from_secs(30))?;
-        if out.trim() != "Success" { return Err(format!("Cache clear failed: {}", out.trim())); }
+        let result = run_with_timeout(&["-s", address, "shell", "pm", "clear", "--user", "0", "--cache-only", package], Duration::from_secs(30));
         if let Some(cache) = REMOTE_CACHES.get() { cache.lock().unwrap().remove(address); }
+        let out = result?;
+        if out.trim() != "Success" { return Err(format!("Cache clear failed: {}", out.trim())); }
         return Ok(out);
     }
     let args = match action {

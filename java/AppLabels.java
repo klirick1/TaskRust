@@ -27,10 +27,19 @@ public final class AppLabels {
         for (ApplicationInfo app : pm.getInstalledApplications(0)) {
             if (!all && (app.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
             try {
-                String label = pm.getApplicationLabel(app).toString();
+                android.content.res.AssetManager assets = android.content.res.AssetManager.class.getDeclaredConstructor().newInstance();
+                java.lang.reflect.Method add = android.content.res.AssetManager.class.getMethod("addAssetPath", String.class);
+                add.invoke(assets, app.sourceDir);
+                if (app.splitSourceDirs != null) for (String split : app.splitSourceDirs) add.invoke(assets, split);
+                android.content.res.Resources resources = new android.content.res.Resources(assets,
+                    context.getResources().getDisplayMetrics(), context.getResources().getConfiguration());
+                String label = app.nonLocalizedLabel != null ? app.nonLocalizedLabel.toString() : app.packageName;
+                if (app.labelRes != 0) {
+                    try { label = resources.getText(app.labelRes).toString(); } catch (RuntimeException ignored) {}
+                }
                 String icon = "";
                 try {
-                    Drawable drawable = pm.getApplicationIcon(app);
+                    Drawable drawable = resources.getDrawable(app.icon, null);
                     Bitmap bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
                     Canvas canvas = new Canvas(bitmap);
                     drawable.setBounds(0, 0, 48, 48);
@@ -41,7 +50,8 @@ public final class AppLabels {
                     bitmap.recycle();
                 } catch (RuntimeException ignored) {}
                 System.out.println(app.packageName + "\t" + label.replaceAll("[\\r\\n\\t]", " ") + "\t" + icon);
-            } catch (RuntimeException ignored) {}
+                assets.close();
+            } catch (Exception ignored) {}
         }
     }
 }
