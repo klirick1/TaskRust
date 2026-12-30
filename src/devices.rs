@@ -216,7 +216,8 @@ pub fn request(action: &str, address: &str, pin: &str) -> Result<String, String>
 pub fn manage(action: &str, address: &str, package: &str) -> Result<String, String> {
     if !endpoint(address) || !crate::monitor::package_valid(package) { return Err("Invalid device or package".into()); }
     if action == "cache" {
-        let help = run(&["-s", address, "shell", "cmd", "package", "help"])?;
+        // Some Android builds print valid help but return 255.
+        let help = run(&["-s", address, "shell", "cmd package help 2>&1; true"])?;
         if !help.contains("--cache-only") { return Err("Cache-only operation unsupported".into()); }
         let result = run_with_timeout(&["-s", address, "shell", "pm", "clear", "--user", "0", "--cache-only", package], Duration::from_secs(30));
         if let Some(cache) = REMOTE_CACHES.get() { cache.lock().unwrap().remove(address); }
