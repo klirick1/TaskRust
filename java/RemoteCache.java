@@ -10,7 +10,7 @@ public final class RemoteCache {
             Class<?> thread = Class.forName("android.app.ActivityThread");
             Object current = thread.getDeclaredConstructor().newInstance();
             Context system = (Context) thread.getMethod("getSystemContext").invoke(current);
-            Context context = system.createPackageContext("com.android.shell", 0);
+            Context context = system;
             StorageStatsManager stats = context.getSystemService(StorageStatsManager.class);
             for (ApplicationInfo app : context.getPackageManager().getInstalledApplications(0)) {
                 try {
