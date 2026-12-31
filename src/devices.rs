@@ -115,11 +115,12 @@ fn processes(address: &str) -> Result<String, String> {
     }
     let labels = remote_labels(address);
     // Read all counters in one shell session to avoid one ADB call per PID.
-    let script = "getconf CLK_TCK; ps -A -o PID,RSS,NAME; echo __TASKRUST_STAT__; for p in /proc/[0-9]*; do IFS= read -r line < \"$p/stat\" 2>/dev/null && echo \"$line\"; done; true";
+    let script = "getconf CLK_TCK; grep '^cpu[0-9]' /proc/stat | wc -l; ps -A -o PID,RSS,NAME; echo __TASKRUST_STAT__; for p in /proc/[0-9]*; do IFS= read -r line < \"$p/stat\" 2>/dev/null && echo \"$line\"; done; true";
     let data = run(&["-s", address, "shell", script])?;
     let (head, stats) = data.split_once("__TASKRUST_STAT__").ok_or("Process counters unavailable")?;
     let mut lines = head.lines();
     let hz = lines.next().and_then(|s| s.trim().parse::<f64>().ok()).filter(|v| *v > 0.0);
+    let cores = lines.next().and_then(|s| s.trim().parse::<usize>().ok()).filter(|v| *v > 0).unwrap_or(1) as f64;
     let header = lines.next().unwrap_or_default();
     if !header.contains("PID") { return Err("Process list unavailable".into()); }
     let next: Samples = stats.lines().filter_map(stat_ticks).map(|(pid, ticks, start)| (pid, (ticks, start))).collect();
@@ -139,7 +140,7 @@ fn processes(address: &str) -> Result<String, String> {
             let (ticks, start) = next.get(&pid)?;
             let (before, old_start) = old.get(&pid)?;
             if start != old_start || ticks < before { return None; }
-            Some(format!("{:.1}", (ticks - before) as f64 / hz / elapsed * 100.0))
+            Some(format!("{:.1}", (ticks - before) as f64 / hz / elapsed * 100.0 / cores))
         }).unwrap_or_else(|| "null".into());
         let (label, icon) = metadata_json(&labels, name.split(':').next().unwrap_or_default());
         rows.push(format!("{{\"pid\":{pid},\"rss\":{},\"name\":{},\"label\":{label},\"icon\":{icon},\"cpu\":{cpu}}}", rss.saturating_mul(1024), crate::web::quote(&name)));

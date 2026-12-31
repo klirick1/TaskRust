@@ -112,6 +112,13 @@ fn stat(text: &str) -> Option<(u64, u64)> {
     Some((ticks, start))
 }
 
+pub fn cpu_count(stat: &str) -> usize {
+    stat.lines().filter(|line| {
+        line.split_whitespace().next().and_then(|name| name.strip_prefix("cpu"))
+            .map_or(false, |n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    }).count().max(1)
+}
+
 impl Monitor {
     pub fn cache_list(&mut self) -> String {
         // Include system and user apps even when no process is running.
@@ -172,6 +179,7 @@ impl Monitor {
             .and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(4096);
         let hz = std::process::Command::new("getconf").arg("CLK_TCK").output().ok()
             .and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|s| s.trim().parse::<f64>().ok()).filter(|v| *v > 0.0).unwrap_or(100.0);
+        let cores = fs::read_to_string("/proc/stat").map(|s| cpu_count(&s)).unwrap_or(1) as f64;
         let mut next = HashMap::new();
         let mut rows: Vec<(String, u64, f64, u32)> = Vec::new();
         if let Ok(entries) = fs::read_dir("/proc") {
@@ -184,7 +192,7 @@ impl Monitor {
                 if name.is_empty() { continue; }
                 let pages = fs::read_to_string(path.join("statm")).ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok()).unwrap_or(0);
                 let cpu = self.previous.get(&pid).filter(|(_, st)| *st == start && elapsed > 0.0)
-                    .map(|(old, _)| ticks.saturating_sub(*old) as f64 / hz / elapsed * 100.0).unwrap_or(0.0);
+                    .map(|(old, _)| ticks.saturating_sub(*old) as f64 / hz / elapsed * 100.0 / cores).unwrap_or(0.0);
                 next.insert(pid, (ticks, start));
                 rows.push((name, pages.saturating_mul(page_size), cpu, pid));
             }
@@ -233,6 +241,10 @@ pub fn action(action: &str, package: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn counts_logical_cpus() {
+        assert_eq!(cpu_count("cpu 1 2\ncpu0 1\ncpu1 2\nintr 3"), 2);
+        assert_eq!(cpu_count("cpu 1 2"), 1);
+    }
     #[test] fn validates_packages() {
         assert!(package_valid("com.example.app"));
         for s in ["", "android", "com.foo;id", "../foo", "com.foo bar", "com..foo"] { assert!(!package_valid(s)); }
