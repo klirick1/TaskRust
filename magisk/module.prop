@@ -1,7 +1,7 @@
 id=taskrust
 name=TaskRust
-version=v0.1.40
-versionCode=41
+version=v0.1.41
+versionCode=42
 updateJson=https://raw.githubusercontent.com/klirick1/TaskRust/main/update.json
 author=klirick1
 description=Local Android process monitor and manual app controls.

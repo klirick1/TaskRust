@@ -1,8 +1,8 @@
-use std::{fs, time::Instant};
+use std::{collections::VecDeque, fs, time::{Duration, Instant}};
 
 #[derive(Default)]
 pub struct Pressure {
-    previous: Option<(Instant, Counters)>,
+    samples: VecDeque<(Instant, Counters)>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -54,7 +54,28 @@ impl Pressure {
         }
         let current = fs::read_to_string("/proc/vmstat").ok().and_then(|s| counters(&s));
         let now = Instant::now();
-        let rates = self.previous.zip(current).and_then(|((then, old), new)| {
+        let rates = current.and_then(|new| {
+            if let Some((_, old)) = self.samples.back() {
+                if new.direct < old.direct || new.stall < old.stall ||
+                    new.swapout < old.swapout || new.major < old.major {
+                    self.samples.clear();
+                }
+            }
+            // Keep the sample immediately preceding the window as its baseline.
+            while self.samples.len() > 1 &&
+                now.duration_since(self.samples[1].0) >= Duration::from_secs(30) {
+                self.samples.pop_front();
+            }
+            if self.samples.front().map_or(false, |(t, _)| now.duration_since(*t) > Duration::from_secs(60)) {
+                self.samples.clear();
+            }
+            let baseline = self.samples.front().copied();
+            // Bound memory even if multiple clients poll rapidly.
+            if self.samples.back().map_or(true, |(t, _)| now.duration_since(*t) >= Duration::from_secs(2)) {
+                self.samples.push_back((now, new));
+            }
+            while self.samples.len() > 32 { self.samples.pop_front(); }
+            let (then, old) = baseline?;
             let elapsed = now.duration_since(then).as_secs_f64();
             if elapsed <= 0.0 { return None; }
             Some((new.direct.checked_sub(old.direct)? as f64 / elapsed,
@@ -62,7 +83,7 @@ impl Pressure {
                 new.swapout.checked_sub(old.swapout)? as f64 / elapsed,
                 new.major.checked_sub(old.major)? as f64 / elapsed))
         });
-        self.previous = current.map(|c| (now, c));
+        if current.is_none() { self.samples.clear(); }
         let (Some((direct, stalls, swapout, major)), true) = (rates, total > 0) else {
             return "{\"level\":null,\"source\":\"Estimated\"}".into();
         };
