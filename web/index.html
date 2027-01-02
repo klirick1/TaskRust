@@ -10,6 +10,10 @@
   <span class="rounded-lg bg-panel px-3 py-2" id="cpu-total">CPU —</span>
  </div>
 </header>
+<details id="pressure-panel" class="my-3 rounded-lg bg-panel px-3 py-2 text-sm">
+ <summary class="cursor-pointer text-slate-300" id="pressure-label">Memory Pressure —</summary>
+ <p class="mt-2 text-xs text-slate-400" id="pressure-detail">Waiting for memory samples.</p>
+</details>
 <nav class="mt-4 mb-1 flex gap-2 border-b border-line" aria-label="Dashboard tabs">
  <button id="process-tab" class="border-b-2 border-blue-500 px-3 py-2 text-sm font-semibold text-blue-300" aria-pressed="true">Process</button>
  <button id="cache-tab" class="border-b-2 border-transparent px-3 py-2 text-sm text-slate-400" aria-pressed="false">Cache</button>
@@ -372,6 +376,7 @@ async function refreshCache(force=false){if(cacheBusy){if(force)cacheRefreshPend
  const res=await fetch('/api/cache');if(!res.ok)throw Error(res.status);cacheRows=await res.json();cacheLoaded=Date.now();
 }catch(e){byId('message').textContent='Cache unavailable: '+e}finally{cacheBusy=false;if(tab==='cache')renderCache();if(cacheRefreshPending){cacheRefreshPending=false;refreshCache();}}}
 function selectTab(next){tab=next;byId('message').textContent='';
+ byId('pressure-panel').hidden=tab!=='process';
  for(const t of ['process','cache','about','devices']){const b=byId(t+'-tab');b.setAttribute('aria-pressed',String(t===tab));b.className='border-b-2 px-3 py-2 text-sm '+(t===tab?'border-blue-500 font-semibold text-blue-300':'border-transparent text-slate-400 hover:text-slate-200');}
  byId('monitor-panel').hidden=tab==='about'||tab==='devices';byId('about-panel').hidden=tab!=='about';byId('devices-panel').hidden=tab!=='devices';
  if(tab==='devices'){deviceRun(deviceList)();return;}
@@ -387,6 +392,12 @@ async function refreshSystem(){if(systemBusy)return;systemBusy=true;try{
  const sys=await fetch('/api/system');if(sys.ok){const s=await sys.json();
   byId('ram-total').textContent=s.ram&&s.ram.total_kib>0?'RAM '+(100*s.ram.used_kib/s.ram.total_kib).toFixed(0)+'% · '+(s.ram.used_kib/1048576).toFixed(1)+' / '+(s.ram.total_kib/1048576).toFixed(1)+' GiB':'RAM —';
   byId('cpu-total').textContent=s.cpu===null?'CPU —':'CPU '+s.cpu.toFixed(1)+'%';
+  const p=s.pressure;
+  const label=byId('pressure-label');
+  label.textContent=p?.level?'Memory Pressure · '+p.level+(p.source==='Estimated'?' (Estimated)':''):'Memory Pressure —';
+  label.className='cursor-pointer '+(p?.level==='High'?'text-red-300':p?.level==='Moderate'?'text-amber-300':p?.level==='Low'?'text-green-300':'text-slate-400');
+  byId('pressure-detail').textContent=!p?.level?'Waiting for memory samples.':p.source==='PSI'?'Linux PSI · partial memory stalls (10 s): '+p.avg10.toFixed(2)+'%':
+   'Estimated from available RAM ('+p.available_pct.toFixed(1)+'%), direct reclaim ('+p.direct_per_sec.toFixed(1)+' pages/s), allocation stalls ('+p.stall_per_sec.toFixed(2)+'/s), swap-out ('+p.swapout_per_sec.toFixed(1)+' pages/s) and major faults ('+p.major_per_sec.toFixed(1)+'/s).';
  }
 }catch(e){}finally{systemBusy=false}}
 async function refresh(){refreshSystem();if(busy)return;busy=true;try{

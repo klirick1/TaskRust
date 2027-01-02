@@ -12,6 +12,7 @@ pub struct Monitor {
     icons: HashMap<String, String>,
     labels_sampled: Option<Instant>,
     system_cpu: Option<(u64, u64)>,
+    pressure: crate::pressure::Pressure,
 }
 
 impl Monitor {
@@ -42,7 +43,8 @@ impl Monitor {
         let ram_json = if total == 0 { "null".into() } else {
             format!("{{\"used_kib\":{},\"total_kib\":{total}}}", total.saturating_sub(available))
         };
-        format!("{{\"ram\":{ram_json},\"cpu\":{cpu_json}}}")
+        let pressure = self.pressure.sample(total, available);
+        format!("{{\"ram\":{ram_json},\"cpu\":{cpu_json},\"pressure\":{pressure}}}")
     }
 }
 
