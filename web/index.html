@@ -401,7 +401,8 @@ async function refreshSystem(){if(systemBusy)return;systemBusy=true;try{
   const lines=!p?.level?['Waiting for memory samples.']:p.source==='PSI'?['Source · Linux PSI','Partial stalls (10 s) · '+p.avg10.toFixed(2)+'%']:
    ['Source · vmstat estimate','Available RAM · '+p.available_pct.toFixed(1)+'%',
     'Direct reclaim · '+p.direct_per_sec.toFixed(1)+' pages/s','Allocation stalls · '+p.stall_per_sec.toFixed(2)+'/s',
-    'Swap-out · '+p.swapout_per_sec.toFixed(1)+' pages/s','Major faults · '+p.major_per_sec.toFixed(1)+'/s'];
+    'Swap-out · '+p.swapout_per_sec.toFixed(1)+' pages/s','Major faults · '+p.major_per_sec.toFixed(1)+'/s',
+    'Rates use up to 30 s of samples. Status uses recent changes and hysteresis.'];
   detail.replaceChildren(...lines.map(line=>{const row=document.createElement('div');row.textContent=line;return row;}));
  }
 }catch(e){}finally{systemBusy=false}}
